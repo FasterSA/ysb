@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.env
+apps/*/.env
+storage/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+next-env.d.ts
+AGENTS.md

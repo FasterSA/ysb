@@ -1,0 +1,111 @@
+/*
+ * YSB design tokens. Imported by both apps after `@import "tailwindcss"`.
+ *
+ * Colour story: the brand green is the green of the national flag (#006A4E); the flag's red disc
+ * survives only as a small signal ("sun"): the logo, date stamps, unread dots and the selected
+ * district on the map. Mustard (the winter mustard fields) is the single warm accent and is kept
+ * for recognition: awards, featured markers and focus on dark backgrounds.
+ *
+ * The Admin Panel and member dashboards use these colours with Inter. The public website adds the
+ * display/text faces (Anek Bangla + Hind Siliguri) inside `.site` (see apps/web/app/globals.css).
+ */
+@theme {
+  --font-sans: "Inter Variable", "Inter", "Hind Siliguri", ui-sans-serif, system-ui, sans-serif;
+  --font-bn: "Hind Siliguri", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Anek Bangla Variable", "Anek Bangla", "Hind Siliguri", ui-sans-serif, system-ui, sans-serif;
+  --font-text: "Hind Siliguri", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+
+  /* Primary: flag green */
+  --color-brand-50: #eff8f4;
+  --color-brand-100: #d7efe5;
+  --color-brand-200: #b0decc;
+  --color-brand-300: #7cc6aa;
+  --color-brand-400: #3fa684;
+  --color-brand-500: #148766;
+  --color-brand-600: #006a4e;
+  --color-brand-700: #00573f;
+  --color-brand-800: #034634;
+  --color-brand-900: #06392b;
+  --color-brand-950: #04241b;
+
+  /* Secondary: mustard (use sparingly) */
+  --color-mustard-50: #fdf8ea;
+  --color-mustard-100: #fbefcf;
+  --color-mustard-200: #f6dc98;
+  --color-mustard-300: #efc35a;
+  --color-mustard-400: #e2a321;
+  --color-mustard-600: #a06c06;
+  --color-mustard-800: #6a4705;
+
+  /* Signal: the flag's red disc */
+  --color-signal: #e4313f;
+  --color-sun: #e4313f;
+
+  /* Neutrals (navy-slate ink) */
+  --color-navy: #101828;
+  --color-ink-950: #0b1220;
+  --color-ink-900: #101828;
+  --color-ink-800: #1d2939;
+  --color-ink-700: #344054;
+  --color-ink-600: #475467;
+  --color-ink-500: #64748b;
+  --color-ink-400: #94a3b8;
+  --color-ink-300: #cbd5e1;
+  --color-ink-200: #e2e8f0;
+  --color-ink-100: #f1f5f9;
+  --color-ink-50: #f8fafc;
+
+  /* Surfaces */
+  --color-paper: #ffffff;
+  --color-mist: #f2f6f4;
+  --color-mist-200: #e3ebe7;
+  --color-forest: #062e22;
+  --color-forest-800: #0b3b2d;
+
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-panel: 20px;
+  --shadow-lift: 0 1px 2px rgb(16 24 40 / 0.04), 0 12px 32px -12px rgb(16 24 40 / 0.18);
+  --shadow-pop: 0 24px 48px -16px rgb(16 24 40 / 0.28), 0 2px 6px rgb(16 24 40 / 0.06);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --breakpoint-2xl: 90rem;
+}
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; }
+  body { @apply bg-ink-50 text-ink-900 antialiased; font-feature-settings: "cv11", "ss01"; }
+  :lang(bn) body, .font-bn { font-family: var(--font-bn); }
+  :focus-visible { outline: 2px solid var(--color-brand-600); outline-offset: 2px; }
+  h1, h2, h3, h4 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
+}
+
+@utility container-page {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+  padding-inline: 1.25rem;
+  @media (min-width: 40rem) { padding-inline: 1.75rem; }
+  @media (min-width: 64rem) { padding-inline: 2.5rem; }
+}
+@utility eyebrow {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-brand-700);
+}
+@utility prose-ysb {
+  & p { margin-top: 0.9em; line-height: 1.75; color: var(--color-ink-700); }
+  & h2, & h3 { margin-top: 1.6em; font-weight: 600; letter-spacing: -0.01em; }
+  & h2 { font-size: 1.25rem; } & h3 { font-size: 1.05rem; }
+  & ul { margin-top: 0.8em; padding-left: 1.2em; list-style: disc; color: var(--color-ink-700); }
+  & ol { margin-top: 0.8em; padding-left: 1.2em; list-style: decimal; color: var(--color-ink-700); }
+  & li { margin-top: 0.35em; line-height: 1.65; }
+  & a { color: var(--color-brand-700); text-decoration: underline; text-underline-offset: 2px; }
+  & strong { color: var(--color-ink-900); font-weight: 600; }
+  & blockquote { margin-top: 1.2em; border-left: 3px solid var(--color-brand-300); padding-left: 1em; color: var(--color-ink-700); font-style: italic; }
+}

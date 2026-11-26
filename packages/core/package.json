@@ -1,0 +1,3 @@
+{ "name": "@ysb/core", "version": "1.0.0", "private": true, "main": "src/index.ts", "types": "src/index.ts",
+  "dependencies": { "@ysb/db": "*", "zod": "^4.1.0", "@node-rs/argon2": "^2.0.2", "nodemailer": "^7.0.0", "@aws-sdk/client-s3": "^3.900.0", "@aws-sdk/s3-request-presigner": "^3.900.0" },
+  "devDependencies": { "@types/nodemailer": "^7.0.0" } }
