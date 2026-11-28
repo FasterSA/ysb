@@ -1,0 +1,140 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/anek-bangla/wdth.css";
+@import "@fontsource/hind-siliguri/400.css";
+@import "@fontsource/hind-siliguri/500.css";
+@import "@fontsource/hind-siliguri/600.css";
+@import "../../../packages/ui/src/theme.css";
+@source "../../../packages/ui/src";
+
+/*
+ * Public website layer. Everything here is scoped to `.site` (the (site) and (auth) layouts) so the
+ * member dashboards keep the compact Inter interface they share with the Admin Panel.
+ *
+ * Type scale (px): 13 · 15 · 17 · 20 · 24 · 30 · 44 · 68 — body 17/28 in Hind Siliguri,
+ * headings in Anek Bangla at a semi-condensed width so long Bangla and English headings stay compact.
+ */
+@theme {
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: 1.35;
+  --text-small: 0.9375rem;
+  --text-small--line-height: 1.5;
+  --text-body: 1.0625rem;
+  --text-body--line-height: 1.65;
+  --text-lead: 1.25rem;
+  --text-lead--line-height: 1.55;
+}
+
+@layer base {
+  .site {
+    font-family: var(--font-text);
+    background: var(--color-paper);
+    color: var(--color-ink-900);
+    font-feature-settings: normal;
+    /* Form controls on the public site are a step larger than in the dashboards/Admin Panel. */
+    --control-h: 2.75rem;
+    --control-fs: 0.9375rem;
+    --label-fs: 0.9375rem;
+  }
+  .site :focus-visible { outline: 2px solid var(--color-brand-600); outline-offset: 3px; border-radius: 4px; }
+  .site .on-dark :focus-visible, .site .on-dark:focus-visible { outline-color: var(--color-mustard-300); }
+  .site ::selection { background: var(--color-brand-100); color: var(--color-brand-950); }
+  /* The native WebKit clear button is bright blue; hide it so search fields match the palette. */
+  .site input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+}
+
+/* Display type (Anek Bangla, width axis) */
+@utility display-1 {
+  font-family: var(--font-display);
+  font-weight: 620;
+  font-stretch: 86%;
+  font-size: clamp(2.6rem, 1.55rem + 3.9vw, 4.25rem);
+  line-height: 0.98;
+  letter-spacing: -0.012em;
+}
+/* Inner-page titles: between display-1 and display-2 */
+@utility display-page {
+  font-family: var(--font-display);
+  font-weight: 620;
+  font-stretch: 87%;
+  font-size: clamp(2.2rem, 1.45rem + 2.7vw, 3.5rem);
+  line-height: 1.02;
+  letter-spacing: -0.01em;
+}
+@utility display-2 {
+  font-family: var(--font-display);
+  font-weight: 610;
+  font-stretch: 88%;
+  font-size: clamp(1.95rem, 1.45rem + 1.75vw, 2.75rem);
+  line-height: 1.04;
+  letter-spacing: -0.008em;
+}
+@utility display-3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-stretch: 92%;
+  font-size: clamp(1.45rem, 1.25rem + 0.6vw, 1.875rem);
+  line-height: 1.12;
+}
+@utility title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-stretch: 96%;
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+@utility title-sm {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-stretch: 98%;
+  font-size: 1.0625rem;
+  line-height: 1.25;
+}
+/* Mission/vision statements and pull quotes */
+@utility statement {
+  font-family: var(--font-display);
+  font-weight: 480;
+  font-stretch: 96%;
+  font-size: clamp(1.3rem, 1.15rem + 0.5vw, 1.6rem);
+  line-height: 1.35;
+}
+/* Wide, light setting used for numbers and the hero kicker */
+@utility numeral {
+  font-family: var(--font-display);
+  font-weight: 560;
+  font-stretch: 100%;
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.01em;
+}
+@utility kicker {
+  font-size: var(--text-small);
+  font-weight: 600;
+  color: var(--color-brand-700);
+}
+
+@utility link-underline {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+  transition: text-decoration-color 150ms;
+  &:hover { text-decoration-color: currentColor; }
+}
+
+/* One orchestrated moment: the hero headline and the district map arrive together. */
+@keyframes ysb-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes ysb-dot { from { opacity: 0; } to { opacity: 1; } }
+@utility rise { animation: ysb-rise 700ms var(--ease-out) both; }
+@utility map-dot { animation: ysb-dot 500ms ease-out both; }
+
+/* Skeleton loading blocks */
+@keyframes ysb-pulse { 50% { opacity: 0.55; } }
+@utility skeleton { background: var(--color-mist-200); border-radius: 6px; animation: ysb-pulse 1.4s ease-in-out infinite; }
+
+/* Dropdown + drawer motion */
+@keyframes ysb-drop { from { opacity: 0; transform: translateY(-4px) scale(0.99); } to { opacity: 1; transform: none; } }
+@keyframes ysb-slide { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes ysb-fade { from { opacity: 0; } to { opacity: 1; } }
+@utility drop-in { animation: ysb-drop 160ms var(--ease-out) both; transform-origin: top; }
+@utility slide-in { animation: ysb-slide 240ms var(--ease-out) both; }
+@utility fade-in { animation: ysb-fade 200ms ease-out both; }

@@ -1,0 +1,32 @@
+{
+  "name": "ysb-platform",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev -w @ysb/web",
+    "dev:admin": "npm run dev -w @ysb/admin",
+    "build": "npm run db:generate && npm run build -w @ysb/web && npm run build -w @ysb/admin",
+    "start:web": "npm run start -w @ysb/web",
+    "start:admin": "npm run start -w @ysb/admin",
+    "db:generate": "prisma generate --schema packages/db/prisma/schema.prisma",
+    "db:migrate": "tsx packages/db/scripts/migrate.ts",
+    "db:migrate:dev": "prisma migrate dev --schema packages/db/prisma/schema.prisma",
+    "db:seed": "tsx packages/db/seed/index.ts",
+    "db:seed:demo": "SEED_DEMO=1 tsx packages/db/seed/index.ts",
+    "typecheck": "tsc -p packages/core --noEmit && tsc -p apps/web --noEmit && tsc -p apps/admin --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22",
+    "dotenv": "^16.4.0",
+    "prisma": "^6.19.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

@@ -1,0 +1,1534 @@
+// Youth Startup Bangladesh — PostgreSQL schema
+// Conventions: cuid ids, createdAt/updatedAt everywhere, deletedAt for soft-deletable records.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["queryCompiler", "driverAdapters"]
+  engineType      = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum UserStatus {
+  PENDING_EMAIL
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum Visibility {
+  PUBLIC
+  MEMBERS
+  PRIVATE
+}
+
+enum VerificationStatus {
+  NOT_SUBMITTED
+  PENDING
+  MORE_INFO
+  VERIFIED
+  REJECTED
+}
+
+enum VerificationSubject {
+  USER
+  BUSINESS
+  INSTITUTION
+  MENTOR
+  INVESTOR
+}
+
+enum BusinessStage {
+  IDEA
+  VALIDATION
+  EARLY
+  GROWTH
+  ESTABLISHED
+}
+
+/// Publishing workflow. For pages, news and stories the status describes the working copy;
+/// whether the item is live is `publishedAt` (set when first published) and not ARCHIVED.
+enum ContentStatus {
+  DRAFT
+  REVIEW
+  APPROVED
+  SCHEDULED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  MORE_INFO
+  WITHDRAWN
+}
+
+enum RequestStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
+}
+
+enum RegistrationStatus {
+  CONFIRMED
+  WAITLISTED
+  CANCELLED
+}
+
+enum EventType {
+  SUMMIT
+  MEETUP
+  WOMEN_MEETUP
+  CAMPUS_DAY
+  PITCH
+  INVESTOR_CONNECT
+  BOOTCAMP
+  WORKSHOP
+  WEBINAR
+  EXPO
+  STARTUP_MARKET
+  COMPETITION
+  OTHER
+}
+
+enum EventMode {
+  IN_PERSON
+  ONLINE
+  HYBRID
+}
+
+enum InstitutionType {
+  SCHOOL
+  COLLEGE
+  UNIVERSITY
+  MADRASAH
+  POLYTECHNIC
+  OTHER
+}
+
+enum ClubStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+enum SessionStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum NominationStatus {
+  SUBMITTED
+  ELIGIBILITY_CHECK
+  ELIGIBLE
+  INELIGIBLE
+  UNDER_JURY_REVIEW
+  SHORTLISTED
+  FINALIST
+  WINNER
+  NOT_SELECTED
+  WITHDRAWN
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWING
+  ACTIONED
+  DISMISSED
+  ESCALATED
+}
+
+enum InquiryType {
+  GENERAL
+  PARTNERSHIP
+  CAMPUS_CLUB
+  MEDIA
+  MEMBER_SUPPORT
+  SAFEGUARDING
+}
+
+enum InquiryStatus {
+  NEW
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TokenPurpose {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
+enum SessionApp {
+  WEB
+  ADMIN
+}
+
+enum SavedItemType {
+  OPPORTUNITY
+  EVENT
+  BUSINESS
+  COURSE
+  STORY
+}
+
+enum TeamGroup {
+  TEAM
+  ADVISORY
+  GOVERNANCE
+}
+
+enum ActivityReportStatus {
+  DRAFT
+  SUBMITTED
+  REVIEWED
+  RETURNED
+}
+
+// ───────────────────────── Geography ─────────────────────────
+
+model Division {
+  id        String     @id // slug, e.g. "dhaka"
+  name      String     @unique
+  nameBn    String
+  districts District[]
+}
+
+model District {
+  id          String     @id // slug
+  name        String     @unique
+  nameBn      String
+  divisionId  String
+  division    Division   @relation(fields: [divisionId], references: [id])
+  upazilas    Upazila[]
+  profiles    Profile[]
+  businesses  Business[]
+  institutions Institution[]
+  events      Event[]
+
+  @@index([divisionId])
+}
+
+model Upazila {
+  id         String    @id @default(cuid())
+  name       String
+  districtId String
+  district   District  @relation(fields: [districtId], references: [id])
+  profiles   Profile[]
+
+  @@unique([districtId, name])
+}
+
+// ───────────────────────── Identity & access ─────────────────────────
+
+model User {
+  id               String     @id @default(cuid())
+  email            String     @unique
+  passwordHash     String
+  status           UserStatus @default(PENDING_EMAIL)
+  emailVerifiedAt  DateTime?
+  totpSecret       String?    // encrypted at rest (AES-GCM, see core/crypto)
+  totpEnabledAt    DateTime?
+  lastLoginAt      DateTime?
+  failedLogins     Int        @default(0)
+  lockedUntil      DateTime?
+  suspendedReason  String?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+  deletedAt        DateTime?
+
+  profile          Profile?
+  founder          Founder?
+  mentor           Mentor?
+  investor         Investor?
+  roles            UserRole[]
+  sessions         Session[]
+  tokens           EmailToken[]
+  businessesOwned  Business[]           @relation("BusinessOwner")
+  teamMemberships  BusinessTeamMember[]
+  notifications    Notification[]
+  notificationPref NotificationPreference?
+  followers        Follow[]             @relation("FollowTarget")
+  following        Follow[]             @relation("FollowActor")
+  connectionsSent  Connection[]         @relation("ConnRequester")
+  connectionsRecv  Connection[]         @relation("ConnAddressee")
+  collabSent       CollaborationRequest[] @relation("CollabSender")
+  collabRecv       CollaborationRequest[] @relation("CollabRecipient")
+  savedItems       SavedItem[]
+  registrations    EventRegistration[]
+  certificates     Certificate[]
+  menteeRequests   MentorshipRequest[]  @relation("Mentee")
+  learning         LearningProgress[]
+  clubMemberships  ClubMember[]
+  ideas            StartupIdea[]
+  nominationsMade  Nomination[]         @relation("Nominator")
+  juryMember       JuryMember?
+  reportsFiled     ModerationReport[]   @relation("Reporter")
+  reportsAgainst   ModerationReport[]   @relation("ReportedUser")
+  opportunityApps  OpportunityApplication[]
+  verificationApps VerificationApplication[] @relation("Applicant")
+  mediaAssets      MediaAsset[]
+  contentRevisions ContentRevision[]
+  campusApps       CampusApplication[]
+  ambassador       CampusAmbassador[]
+  districtCoord    DistrictCoordinator[]
+  divisionCoord    DivisionalCoordinator[]
+  investorIntros   InvestorIntroduction[] @relation("IntroFounder")
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  key         String           @unique // e.g. "super_admin"
+  name        String
+  description String?
+  isSystem    Boolean          @default(false) // system roles cannot be deleted
+  isStaff     Boolean          @default(false) // staff roles may access the admin app
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  permissions RolePermission[]
+  users       UserRole[]
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  key         String           @unique // e.g. "business.verify"
+  module      String
+  description String
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model UserRole {
+  id         String   @id @default(cuid())
+  userId     String
+  roleId     String
+  // Optional scope for regional/campus roles
+  divisionId String?
+  districtId String?
+  clubId     String?
+  grantedById String?
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId, divisionId, districtId, clubId])
+  @@index([roleId])
+}
+
+model Session {
+  id          String     @id @default(cuid())
+  tokenHash   String     @unique // sha256 of the cookie token
+  userId      String
+  app         SessionApp @default(WEB)
+  ip          String?
+  userAgent   String?
+  mfaVerified Boolean    @default(false)
+  expiresAt   DateTime
+  createdAt   DateTime   @default(now())
+  lastSeenAt  DateTime   @default(now())
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model EmailToken {
+  id        String       @id @default(cuid())
+  tokenHash String       @unique
+  userId    String
+  purpose   TokenPurpose
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime     @default(now())
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+}
+
+model RateLimitBucket {
+  key       String   @id
+  count     Int
+  resetAt   DateTime
+}
+
+// ───────────────────────── Profiles ─────────────────────────
+
+model Profile {
+  id                String     @id @default(cuid())
+  userId            String     @unique
+  slug              String     @unique
+  fullName          String
+  headline          String?
+  bio               String?
+  photoKey          String?
+  dateOfBirth       DateTime?
+  isMinor           Boolean    @default(false)
+  guardianName      String?
+  guardianEmail     String?
+  guardianConsentAt DateTime?
+  phone             String?
+  divisionId        String?
+  districtId        String?
+  district          District?  @relation(fields: [districtId], references: [id])
+  upazilaId         String?
+  upazila           Upazila?   @relation(fields: [upazilaId], references: [id])
+  institutionId     String?
+  institution       Institution? @relation(fields: [institutionId], references: [id])
+  education         String?
+  languages         String[]
+  skills            String[]
+  interests         String[]
+  website           String?
+  linkedin          String?
+  visibility        Visibility @default(MEMBERS)
+  showInDirectory   Boolean    @default(true)
+  showConnections   Boolean    @default(true)
+  verificationStatus VerificationStatus @default(NOT_SUBMITTED)
+  primaryRole       String     @default("founder") // founder|student|mentor|investor|...
+  onboardedAt       DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  user              User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([districtId])
+  @@index([divisionId])
+  @@index([visibility, showInDirectory])
+}
+
+model Founder {
+  id              String        @id @default(cuid())
+  userId          String        @unique
+  founderType     String        // Student founder, Women founder, Rural entrepreneur, ...
+  ventureStage    BusinessStage @default(IDEA)
+  availability    String        @default("open") // open | limited | closed
+  openToCofounder Boolean       @default(false)
+  lookingFor      String[]
+  achievements    String[]
+  featured        Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([founderType])
+  @@index([ventureStage])
+}
+
+// ───────────────────────── Businesses & verification ─────────────────────────
+
+model BusinessCategory {
+  id         String     @id @default(cuid())
+  slug       String     @unique
+  name       String     @unique
+  sortOrder  Int        @default(0)
+  active     Boolean    @default(true)
+  businesses Business[]
+}
+
+model Business {
+  id                 String             @id @default(cuid())
+  slug               String             @unique
+  name               String
+  tagline            String?
+  description        String
+  logoKey            String?
+  coverKey           String?
+  categoryId         String
+  category           BusinessCategory   @relation(fields: [categoryId], references: [id])
+  industry           String?
+  businessModel      String?
+  products           String[]
+  targetMarket       String?
+  foundedYear        Int?
+  website            String?
+  socialLinks        Json?
+  stage              BusinessStage      @default(IDEA)
+  districtId         String?
+  district           District?          @relation(fields: [districtId], references: [id])
+  upazila            String?
+  traction           String?
+  achievements       String[]
+  ownerId            String
+  owner              User               @relation("BusinessOwner", fields: [ownerId], references: [id])
+  verificationStatus VerificationStatus @default(PENDING)
+  verifiedAt         DateTime?
+  featured           Boolean            @default(false)
+  isPublished        Boolean            @default(true)
+  suspendedAt        DateTime?
+  investorVisible    Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  deletedAt          DateTime?
+  team               BusinessTeamMember[]
+  verificationApps   VerificationApplication[]
+  nominations        Nomination[]
+  stallApplications  StallApplication[]
+  introductions      InvestorIntroduction[]
+
+  @@index([categoryId])
+  @@index([districtId])
+  @@index([verificationStatus])
+  @@index([stage])
+}
+
+model BusinessTeamMember {
+  id         String   @id @default(cuid())
+  businessId String
+  userId     String?
+  name       String
+  role       String
+  isFounder  Boolean  @default(false)
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user       User?    @relation(fields: [userId], references: [id])
+
+  @@index([businessId])
+}
+
+model VerificationApplication {
+  id           String                 @id @default(cuid())
+  subject      VerificationSubject
+  applicantId  String
+  applicant    User                   @relation("Applicant", fields: [applicantId], references: [id])
+  businessId   String?
+  business     Business?              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  institutionId String?
+  status       VerificationStatus     @default(PENDING)
+  notes        String?                // applicant notes
+  reviewerId   String?
+  reviewerNote String?                // internal only
+  decisionReason String?              // shared with applicant
+  decidedAt    DateTime?
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+  documents    VerificationDocument[]
+
+  @@index([status, subject])
+}
+
+model VerificationDocument {
+  id            String                  @id @default(cuid())
+  applicationId String
+  application   VerificationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  docType       String                  // National ID, Trade licence, ...
+  storageKey    String                  // private bucket key — never public
+  fileName      String
+  mimeType      String
+  sizeBytes     Int
+  createdAt     DateTime                @default(now())
+  purgeAfter    DateTime?               // retention: 90 days after decision
+  deletedAt     DateTime?
+}
+
+// ───────────────────────── Campus network ─────────────────────────
+
+model Institution {
+  id            String          @id @default(cuid())
+  slug          String          @unique
+  name          String
+  type          InstitutionType
+  districtId    String
+  district      District        @relation(fields: [districtId], references: [id])
+  address       String?
+  website       String?
+  verified      Boolean         @default(false)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  clubs         Club[]
+  applications  CampusApplication[]
+  profiles      Profile[]
+
+  @@index([districtId])
+}
+
+model CampusApplication {
+  id                   String            @id @default(cuid())
+  institutionId        String?
+  institution          Institution?      @relation(fields: [institutionId], references: [id])
+  institutionName      String
+  institutionType      InstitutionType
+  districtId           String
+  clubName             String
+  organiserId          String
+  organiser            User              @relation(fields: [organiserId], references: [id])
+  organiserName        String
+  facultyAdvisorName   String
+  facultyAdvisorEmail  String
+  safeguardingLeadName String?
+  proposedActivities   String
+  institutionalApproval Boolean          @default(false)
+  status               ApplicationStatus @default(PENDING)
+  reviewerId           String?
+  reviewNote           String?
+  decidedAt            DateTime?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  club                 Club?
+
+  @@index([status])
+}
+
+model Club {
+  id              String       @id @default(cuid())
+  slug            String       @unique
+  name            String
+  institutionId   String
+  institution     Institution  @relation(fields: [institutionId], references: [id])
+  applicationId   String?      @unique
+  application     CampusApplication? @relation(fields: [applicationId], references: [id])
+  status          ClubStatus   @default(ACTIVE)
+  facultyAdvisorId String?
+  facultyAdvisorName String?
+  description     String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  members         ClubMember[]
+  executives      ClubExecutiveMember[]
+  markets         StartupMarket[]
+  ideas           StartupIdea[]
+  reports         ActivityReport[]
+  ambassadors     CampusAmbassador[]
+}
+
+model ClubMember {
+  id        String            @id @default(cuid())
+  clubId    String
+  userId    String
+  status    ApplicationStatus @default(PENDING)
+  note      String?
+  joinedAt  DateTime?
+  createdAt DateTime          @default(now())
+  club      Club              @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  executive ClubExecutiveMember?
+
+  @@unique([clubId, userId])
+}
+
+model ClubExecutiveMember {
+  id           String     @id @default(cuid())
+  clubId       String
+  clubMemberId String     @unique
+  position     String     // President, General Secretary, Treasurer, ...
+  approved     Boolean    @default(false)
+  termStart    DateTime   @default(now())
+  termEnd      DateTime?
+  club         Club       @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  member       ClubMember @relation(fields: [clubMemberId], references: [id], onDelete: Cascade)
+}
+
+model CampusAmbassador {
+  id        String   @id @default(cuid())
+  userId    String
+  clubId    String?
+  districtId String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  club      Club?    @relation(fields: [clubId], references: [id])
+
+  @@unique([userId, clubId])
+}
+
+model DistrictCoordinator {
+  id         String   @id @default(cuid())
+  userId     String
+  districtId String
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, districtId])
+}
+
+model DivisionalCoordinator {
+  id         String   @id @default(cuid())
+  userId     String
+  divisionId String
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, divisionId])
+}
+
+model StartupIdea {
+  id          String   @id @default(cuid())
+  userId      String
+  clubId      String?
+  title       String
+  problem     String
+  solution    String
+  stage       BusinessStage @default(IDEA)
+  status      String   @default("submitted") // submitted | reviewed | shortlisted
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  club        Club?    @relation(fields: [clubId], references: [id])
+}
+
+model StartupMarket {
+  id          String   @id @default(cuid())
+  clubId      String?
+  club        Club?    @relation(fields: [clubId], references: [id])
+  eventId     String?  @unique
+  event       Event?   @relation(fields: [eventId], references: [id])
+  title       String
+  venue       String
+  date        DateTime
+  capacity    Int
+  status      String   @default("planned") // planned | open | closed | completed
+  winnersNote String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  stalls      StallApplication[]
+}
+
+model StallApplication {
+  id          String            @id @default(cuid())
+  marketId    String
+  market      StartupMarket     @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  applicantId String
+  businessId  String?
+  business    Business?         @relation(fields: [businessId], references: [id])
+  ventureName String
+  products    String
+  status      ApplicationStatus @default(PENDING)
+  stallNumber String?
+  attended    Boolean           @default(false)
+  rank        Int?              // 1,2,3 for winners
+  createdAt   DateTime          @default(now())
+  sales       SalesRecord[]
+
+  @@unique([marketId, applicantId])
+}
+
+model SalesRecord {
+  id         String           @id @default(cuid())
+  stallId    String
+  stall      StallApplication @relation(fields: [stallId], references: [id], onDelete: Cascade)
+  amountBdt  Int
+  itemsSold  Int              @default(0)
+  note       String?
+  recordedById String
+  createdAt  DateTime         @default(now())
+}
+
+model ActivityReport {
+  id          String               @id @default(cuid())
+  clubId      String
+  club        Club                 @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  month       String               // YYYY-MM
+  summary     String
+  activities  Int                  @default(0)
+  participants Int                 @default(0)
+  status      ActivityReportStatus @default(DRAFT)
+  submittedById String
+  reviewerId  String?
+  reviewNote  String?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@unique([clubId, month])
+}
+
+// ───────────────────────── Events ─────────────────────────
+
+model Event {
+  id             String     @id @default(cuid())
+  slug           String     @unique
+  title          String
+  summary        String
+  description    String
+  type           EventType
+  mode           EventMode  @default(IN_PERSON)
+  startsAt       DateTime
+  endsAt         DateTime?
+  registrationDeadline DateTime?
+  venue          String
+  districtId     String?
+  district       District?  @relation(fields: [districtId], references: [id])
+  organizer      String     @default("Youth Startup Bangladesh")
+  capacity       Int
+  waitlistEnabled Boolean   @default(true)
+  externalUrl    String?
+  coverKey       String?
+  status         ContentStatus @default(DRAFT)
+  featured       Boolean    @default(false)
+  requiresGuardianConsentForMinors Boolean @default(true)
+  certificateEnabled Boolean @default(false)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  deletedAt      DateTime?
+  registrations  EventRegistration[]
+  certificates   Certificate[]
+  market         StartupMarket?
+
+  @@index([status, startsAt])
+}
+
+model EventRegistration {
+  id         String             @id @default(cuid())
+  eventId    String
+  userId     String
+  status     RegistrationStatus @default(CONFIRMED)
+  teamName   String?
+  ticketCode String             @unique
+  waitlistPosition Int?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+  event      Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attendance Attendance?
+
+  @@unique([eventId, userId])
+  @@index([eventId, status])
+}
+
+model Attendance {
+  id             String            @id @default(cuid())
+  registrationId String            @unique
+  registration   EventRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  checkedInAt    DateTime          @default(now())
+  checkedInById  String
+}
+
+model Certificate {
+  id         String   @id @default(cuid())
+  code       String   @unique
+  userId     String
+  eventId    String?
+  event      Event?   @relation(fields: [eventId], references: [id])
+  courseId   String?
+  nominationId String?
+  title      String
+  issuedAt   DateTime @default(now())
+  revokedAt  DateTime?
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ───────────────────────── Mentorship & investors ─────────────────────────
+
+model Mentor {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  title             String
+  organisation      String?
+  expertise         String[]
+  sectors           String[]
+  preferredStages   BusinessStage[]
+  yearsExperience   Int      @default(0)
+  availability      String   @default("open") // open | limited | closed
+  monthlyCapacity   Int      @default(2)
+  approvalStatus    ApplicationStatus @default(PENDING)
+  featured          Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  requests          MentorshipRequest[]
+
+  @@index([approvalStatus, availability])
+}
+
+model MentorshipRequest {
+  id         String        @id @default(cuid())
+  mentorId   String
+  menteeId   String
+  topic      String
+  message    String
+  status     RequestStatus @default(PENDING)
+  responseNote String?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  mentor     Mentor        @relation(fields: [mentorId], references: [id], onDelete: Cascade)
+  mentee     User          @relation("Mentee", fields: [menteeId], references: [id], onDelete: Cascade)
+  sessions   MentorshipSession[]
+
+  @@index([mentorId, status])
+  @@index([menteeId])
+}
+
+model MentorshipSession {
+  id          String        @id @default(cuid())
+  requestId   String
+  scheduledAt DateTime
+  durationMin Int           @default(45)
+  channel     String        // Google Meet, Zoom, in person (approved channels)
+  status      SessionStatus @default(SCHEDULED)
+  mentorNotes String?
+  rating      Int?          // 1-5 from mentee
+  feedback    String?
+  completedAt DateTime?
+  createdAt   DateTime      @default(now())
+  request     MentorshipRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+}
+
+model Investor {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  firmName       String?
+  investorType   String   // Angel, VC, Impact fund, CVC
+  sectors        String[]
+  stages         BusinessStage[]
+  ticketMinBdt   Int?
+  ticketMaxBdt   Int?
+  thesis         String?
+  approvalStatus ApplicationStatus @default(PENDING)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  introductions  InvestorIntroduction[]
+}
+
+model InvestorIntroduction {
+  id         String        @id @default(cuid())
+  investorId String
+  businessId String
+  founderId  String
+  message    String
+  status     RequestStatus @default(PENDING) // founder controls acceptance
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  investor   Investor      @relation(fields: [investorId], references: [id], onDelete: Cascade)
+  business   Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  founder    User          @relation("IntroFounder", fields: [founderId], references: [id], onDelete: Cascade)
+
+  @@unique([investorId, businessId])
+}
+
+// ───────────────────────── Network ─────────────────────────
+
+model Follow {
+  followerId String
+  targetId   String
+  createdAt  DateTime @default(now())
+  follower   User     @relation("FollowActor", fields: [followerId], references: [id], onDelete: Cascade)
+  target     User     @relation("FollowTarget", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@id([followerId, targetId])
+  @@index([targetId])
+}
+
+model Connection {
+  id          String        @id @default(cuid())
+  requesterId String
+  addresseeId String
+  message     String?
+  status      RequestStatus @default(PENDING)
+  createdAt   DateTime      @default(now())
+  respondedAt DateTime?
+  requester   User          @relation("ConnRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addressee   User          @relation("ConnAddressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, addresseeId])
+  @@index([addresseeId, status])
+}
+
+model CollaborationRequest {
+  id          String        @id @default(cuid())
+  senderId    String
+  recipientId String
+  type        String        // Co-founder, Partnership, Knowledge exchange, Event collaboration
+  message     String
+  status      RequestStatus @default(PENDING)
+  createdAt   DateTime      @default(now())
+  respondedAt DateTime?
+  sender      User          @relation("CollabSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient   User          @relation("CollabRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, status])
+}
+
+// ───────────────────────── Opportunities & saved ─────────────────────────
+
+model Opportunity {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  title       String
+  organiser   String
+  type        String        // Grant, Fellowship, Accelerator, Competition, Programme
+  summary     String
+  description String
+  eligibility String?
+  deadline    DateTime?
+  externalUrl String?
+  status      ContentStatus @default(DRAFT)
+  featured    Boolean       @default(false)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  deletedAt   DateTime?
+  applications OpportunityApplication[]
+
+  @@index([status, deadline])
+}
+
+model OpportunityApplication {
+  id            String      @id @default(cuid())
+  opportunityId String
+  userId        String
+  status        String      @default("applied") // applied | in_review | accepted | rejected
+  note          String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([opportunityId, userId])
+}
+
+model SavedItem {
+  id        String        @id @default(cuid())
+  userId    String
+  itemType  SavedItemType
+  itemId    String
+  createdAt DateTime      @default(now())
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, itemType, itemId])
+}
+
+// ───────────────────────── Learning ─────────────────────────
+
+model LearningPath {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  title       String
+  summary     String
+  sortOrder   Int           @default(0)
+  status      ContentStatus @default(DRAFT)
+  courses     Course[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+model Course {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  title       String
+  summary     String
+  level       String        // Beginner | Intermediate | Advanced
+  format      String        @default("Course") // Course | Guide | Video | Workshop | Template
+  language    String        @default("English")
+  durationMin Int           @default(60)
+  pathId      String?
+  path        LearningPath? @relation(fields: [pathId], references: [id])
+  coverKey    String?
+  resourceUrl String?
+  status      ContentStatus @default(DRAFT)
+  certificateEnabled Boolean @default(true)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  deletedAt   DateTime?
+  lessons     Lesson[]
+  progress    LearningProgress[]
+}
+
+model Lesson {
+  id         String   @id @default(cuid())
+  courseId   String
+  title      String
+  body       String
+  videoUrl   String?
+  resourceKey String?
+  sortOrder  Int      @default(0)
+  durationMin Int     @default(10)
+  course     Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  progress   LearningProgress[]
+}
+
+model LearningProgress {
+  id          String    @id @default(cuid())
+  userId      String
+  courseId    String
+  lessonId    String
+  completedAt DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course      Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lesson      Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId])
+  @@index([userId, courseId])
+}
+
+// ───────────────────────── Content (CMS) ─────────────────────────
+
+model Page {
+  id             String        @id @default(cuid())
+  slug           String        @unique // "home", "about", or custom
+  title          String
+  seoTitle       String?
+  seoDescription String?
+  ogImageKey     String?
+  ogTitle        String?
+  ogDescription  String?
+  canonicalUrl   String?
+  noIndex        Boolean       @default(false)
+  scheduledAt    DateTime?     // when status is SCHEDULED
+  reviewNote     String?       // last reviewer comment
+  template       String?
+  status         ContentStatus @default(DRAFT)
+  isSystem       Boolean       @default(false) // system pages can't be deleted
+  publishedAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  deletedAt      DateTime?
+  sections       PageSection[]
+}
+
+model PageSection {
+  id        String        @id @default(cuid())
+  pageId    String
+  key       String        // stable handle, e.g. "hero"
+  type      String        // hero | richText | stats | featuredFounders | ... (whitelisted renderer types)
+  data      Json          // published content
+  draftData Json?         // unpublished edits (preview)
+  sortOrder Int           @default(0)
+  visible   Boolean       @default(true)
+  status    ContentStatus @default(PUBLISHED)
+  updatedAt DateTime      @updatedAt
+  createdAt DateTime      @default(now())
+  page      Page          @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@unique([pageId, key])
+  @@index([pageId, sortOrder])
+}
+
+model NavigationMenu {
+  id    String           @id @default(cuid())
+  key   String           @unique // "primary", "more", "footer-explore", ...
+  title String
+  items NavigationItem[]
+}
+
+model NavigationItem {
+  id          String         @id @default(cuid())
+  menuId      String
+  parentId    String?        // one level of nesting: a top-level item with children renders as a dropdown
+  label       String
+  labelBn     String?
+  href        String
+  description String?
+  sortOrder   Int            @default(0)
+  visible     Boolean        @default(true)
+  menu        NavigationMenu @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  parent      NavigationItem?  @relation("NavigationChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children    NavigationItem[] @relation("NavigationChildren")
+
+  @@index([menuId, sortOrder])
+  @@index([parentId])
+}
+
+model Policy {
+  id          String        @id @default(cuid())
+  slug        String        @unique // privacy, safeguarding, ...
+  title       String
+  summary     String?
+  body        String        // markdown
+  version     String        @default("1.0")
+  status      ContentStatus @default(DRAFT)
+  effectiveAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+model Announcement {
+  id        String        @id @default(cuid())
+  message   String
+  linkLabel String?
+  linkHref  String?
+  tone      String        @default("info") // info | success | warning
+  startsAt  DateTime?
+  endsAt    DateTime?
+  status    ContentStatus @default(DRAFT)
+  notifyMembers Boolean   @default(false)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+}
+
+model TeamMember {
+  id        String    @id @default(cuid())
+  group     TeamGroup @default(TEAM)
+  name      String
+  role      String
+  bio       String?
+  photoKey  String?
+  linkedin  String?
+  sortOrder Int       @default(0)
+  visible   Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+model Programme {
+  id        String        @id @default(cuid())
+  slug      String        @unique
+  title     String
+  summary   String
+  body      String?
+  ctaLabel  String?
+  ctaHref   String?
+  sortOrder Int           @default(0)
+  status    ContentStatus @default(PUBLISHED)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+}
+
+model Story {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  title       String
+  excerpt     String
+  body        String        // markdown
+  category    String        // Interview | Success story | Article
+  authorName  String
+  authorId    String?
+  coverKey    String?
+  businessId  String?
+  featured    Boolean       @default(false)
+  draft       Json?         // pending edits to a live article (applied on publish)
+  seoTitle    String?
+  seoDescription String?
+  ogImageKey  String?
+  canonicalUrl String?
+  noIndex     Boolean       @default(false)
+  scheduledAt DateTime?
+  reviewNote  String?
+  status      ContentStatus @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  deletedAt   DateTime?
+
+  @@index([status, publishedAt])
+}
+
+model NewsArticle {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  title       String
+  excerpt     String
+  body        String
+  category    String        // News | Announcement | Press release
+  authorName  String
+  authorId    String?
+  coverKey    String?
+  featured    Boolean       @default(false)
+  draft       Json?         // pending edits to a live article (applied on publish)
+  seoTitle    String?
+  seoDescription String?
+  ogImageKey  String?
+  canonicalUrl String?
+  noIndex     Boolean       @default(false)
+  scheduledAt DateTime?
+  reviewNote  String?
+  status      ContentStatus @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  deletedAt   DateTime?
+
+  @@index([status, publishedAt])
+}
+
+model MediaAsset {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  alt         String?
+  caption     String?
+  category    String   @default("General")
+  width       Int?
+  height      Int?
+  isPublic    Boolean  @default(true)
+  uploadedById String
+  uploadedBy  User     @relation(fields: [uploadedById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  @@index([category])
+}
+
+model WebsiteSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+  updatedById String?
+}
+
+// ───────────────────────── Awards ─────────────────────────
+
+model AwardProgramme {
+  id                  String          @id @default(cuid())
+  slug                String          @unique
+  title               String
+  year                Int
+  summary             String
+  eligibility         String
+  nominationsOpenAt   DateTime
+  nominationsCloseAt  DateTime
+  status              ContentStatus   @default(DRAFT)
+  resultsPublishedAt  DateTime?
+  timeline            Json?           // [{label, date}] shown publicly
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+  categories          AwardCategory[]
+}
+
+model AwardCategory {
+  id          String         @id @default(cuid())
+  programmeId String
+  slug        String
+  name        String
+  description String
+  criteria    Json           // [{key,label,weight}]
+  maxAgeYears Int?           @default(35)
+  sortOrder   Int            @default(0)
+  programme   AwardProgramme @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  nominations Nomination[]
+
+  @@unique([programmeId, slug])
+}
+
+model Nomination {
+  id            String           @id @default(cuid())
+  categoryId    String
+  businessId    String
+  nominatorId   String
+  statement     String
+  traction      String
+  impact        String?
+  declarationAccurate Boolean
+  declarationConsent  Boolean
+  status        NominationStatus @default(SUBMITTED)
+  eligibilityNote String?
+  finalScore    Float?
+  rank          Int?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  category      AwardCategory    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  business      Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  nominator     User             @relation("Nominator", fields: [nominatorId], references: [id])
+  assignments   JuryAssignment[]
+
+  @@unique([categoryId, businessId])
+  @@index([status])
+}
+
+model JuryMember {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  expertise String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignments JuryAssignment[]
+}
+
+model JuryAssignment {
+  id             String     @id @default(cuid())
+  juryMemberId   String
+  nominationId   String
+  coiDeclared    Boolean    @default(false) // declared NO conflict
+  coiDeclaredAt  DateTime?
+  hasConflict    Boolean    @default(false)
+  conflictNote   String?
+  createdAt      DateTime   @default(now())
+  juryMember     JuryMember @relation(fields: [juryMemberId], references: [id], onDelete: Cascade)
+  nomination     Nomination @relation(fields: [nominationId], references: [id], onDelete: Cascade)
+  score          JuryScore?
+
+  @@unique([juryMemberId, nominationId])
+}
+
+model JuryScore {
+  id           String         @id @default(cuid())
+  assignmentId String         @unique
+  scores       Json           // { criterionKey: 1..10 }
+  total        Float
+  comment      String?
+  lockedAt     DateTime?      // once set, immutable (enforced in service + DB trigger)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  assignment   JuryAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+}
+
+// ───────────────────────── Communication, safety, audit ─────────────────────────
+
+model ContactInquiry {
+  id         String        @id @default(cuid())
+  type       InquiryType
+  name       String
+  email      String
+  phone      String?
+  organisation String?
+  subject    String
+  message    String
+  status     InquiryStatus @default(NEW)
+  assigneeId String?
+  internalNote String?
+  userId     String?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  @@index([type, status])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  type      String    // application_status | mentorship | award | event_reminder | connection | announcement
+  title     String
+  body      String
+  href      String?
+  readAt    DateTime?
+  emailedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+}
+
+model NotificationPreference {
+  userId        String  @id
+  connections   Boolean @default(true)
+  events        Boolean @default(true)
+  mentorship    Boolean @default(true)
+  awards        Boolean @default(true)
+  opportunities Boolean @default(true)
+  announcements Boolean @default(true)
+  email         Boolean @default(false)
+  user          User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ModerationReport {
+  id             String       @id @default(cuid())
+  reporterId     String
+  reportedUserId String?
+  targetType     String       // profile | business | collaboration | comment | event
+  targetId       String
+  targetLabel    String
+  reason         String
+  details        String?
+  isSafeguarding Boolean      @default(false)
+  status         ReportStatus @default(OPEN)
+  handledById    String?
+  resolution     String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  reporter       User         @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUser   User?        @relation("ReportedUser", fields: [reportedUserId], references: [id])
+
+  @@index([status, isSafeguarding])
+}
+
+/// Append-only. UPDATE/DELETE are blocked by a database trigger (see migration).
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actorEmail String?
+  action     String   // e.g. "business.verify"
+  targetType String?
+  targetId   String?
+  summary    String
+  meta       Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action])
+  @@index([actorId])
+}
+
+// ───────── CMS: revisions, reusable blocks, FAQs, testimonials, partners ─────────
+
+/// Snapshot of a page, article or policy taken on publish and before restores.
+model ContentRevision {
+  id          String   @id @default(cuid())
+  entityType  String   // page | news | story | policy
+  entityId    String
+  label       String   // e.g. "Published", "Before restore"
+  snapshot    Json
+  createdById String?
+  createdBy   User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+
+  @@index([entityType, entityId, createdAt])
+}
+
+/// A section's content stored once and placed on any number of pages (section type "block").
+model ContentBlock {
+  id        String   @id @default(cuid())
+  name      String
+  type      String   // a whitelisted section type
+  data      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Faq {
+  id        String        @id @default(cuid())
+  question  String
+  answer    String        // markdown
+  category  String        @default("General")
+  sortOrder Int           @default(0)
+  status    ContentStatus @default(DRAFT)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@index([status, category, sortOrder])
+}
+
+model Testimonial {
+  id           String        @id @default(cuid())
+  quote        String
+  name         String
+  role         String?
+  organisation String?
+  photoKey     String?
+  consent      Boolean       @default(false) // the person agreed to publication
+  sortOrder    Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([status, sortOrder])
+}
+
+model Partner {
+  id          String        @id @default(cuid())
+  name        String
+  category    String        @default("Partner") // e.g. Strategic partner, Academic partner, Supporter
+  description String?
+  logoKey     String?
+  website     String?
+  sortOrder   Int           @default(0)
+  status      ContentStatus @default(DRAFT)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([status, sortOrder])
+}
