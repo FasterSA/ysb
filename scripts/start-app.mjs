@@ -7,7 +7,8 @@ import { spawn } from "node:child_process";
 
 const defaultPort = process.argv[2] ?? "3000";
 const port = process.env.PORT || defaultPort;
-const host = process.env.HOSTNAME || "0.0.0.0";
+// Always bind 0.0.0.0 in containers (Docker sets HOSTNAME to the container ID).
+const host = "0.0.0.0";
 
 const child = spawn("npx", ["next", "start", "-H", host, "-p", String(port)], {
   stdio: "inherit",
