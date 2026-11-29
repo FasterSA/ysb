@@ -1,14 +1,20 @@
 "use server";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { members, network } from "@ysb/core";
+import { cms, members, network } from "@ysb/core";
 import { getActor, clientIp } from "@/lib/session";
 import { run, type ActionState } from "@/lib/action";
 
 export async function setLang(fd: FormData) {
-  const lang = fd.get("lang") === "bn" ? "bn" : "en";
+  const lang = String(fd.get("lang") ?? "en").replace(/[^a-z0-9-]/gi, "").slice(0, 10) || "en";
   (await cookies()).set("lang", lang, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax" });
   revalidatePath("/", "layout");
+}
+
+export async function subscribeNewsletter(_: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, (i) => cms.subscribeNewsletter(String(i.email ?? ""), i.name ? String(i.name) : undefined, String(i.source ?? "footer")), {
+    success: "You're subscribed! Watch your inbox for YSB updates.",
+  });
 }
 
 export async function submitContact(_: ActionState, fd: FormData): Promise<ActionState> {

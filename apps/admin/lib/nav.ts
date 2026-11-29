@@ -6,13 +6,23 @@ export const ADMIN_NAV: { title?: string; items: NavItem[] }[] = [
   { title: "Ecosystem", items: [{ href: "/startups", label: "Startups", perm: "verification.view" }, { href: "/campus", label: "Campus", perm: "campus.view", badge: "campus" }, { href: "/mentors", label: "Mentors & investors", perm: "mentors.manage" }] },
   { title: "Programmes", items: [{ href: "/events", label: "Events", perm: "events.manage" }, { href: "/opportunities", label: "Opportunities", perm: "opportunities.manage" }, { href: "/awards", label: "Awards", perm: "awards.manage" }, { href: "/jury", label: "Jury", perm: "awards.manage" }, { href: "/learning", label: "Learning", perm: "learning.manage" }] },
   {
-    title: "Website content",
+    title: "Website Management",
+    items: [
+      { href: "/website/header", label: "Header & branding", perm: "settings.website" },
+      { href: "/website/footer", label: "Footer & newsletter", perm: "settings.website" },
+      { href: "/website/themes", label: "Design & themes", perm: "settings.website" },
+      { href: "/website/languages", label: "Languages & i18n", perm: "settings.website" },
+      { href: "/content/navigation", label: "Navigation menus", perm: "content.view" },
+    ],
+  },
+  {
+    title: "Content & CMS",
     items: [
       { href: "/content", label: "Pages", perm: "content.view" },
+      { href: "/content/templates", label: "Templates", perm: "content.view" },
+      { href: "/content/blocks", label: "Reusable blocks", perm: "content.view" },
       { href: "/content/review", label: "Review queue", perm: "content.view", badge: "review" },
       { href: "/content/stories", label: "News & stories", perm: "content.view" },
-      { href: "/content/navigation", label: "Navigation", perm: "content.view" },
-      { href: "/content/blocks", label: "Reusable blocks", perm: "content.view" },
       { href: "/content/faqs", label: "FAQs", perm: "content.view" },
       { href: "/content/testimonials", label: "Testimonials", perm: "content.view" },
       { href: "/content/partners", label: "Partners", perm: "content.view" },
@@ -22,5 +32,23 @@ export const ADMIN_NAV: { title?: string; items: NavItem[] }[] = [
       { href: "/media", label: "Media library", perm: "content.view" },
     ],
   },
-  { title: "Organisation", items: [{ href: "/notifications", label: "Notifications", perm: "notifications.send" }, { href: "/reports", label: "Reports", perm: "reports.view" }, { href: "/audit", label: "Audit log", perm: "audit.view" }, { href: "/settings", label: "Settings", perm: "settings.website" }] },
+  {
+    title: "Automation & Integrations",
+    items: [
+      { href: "/notifications", label: "Notifications", perm: "notifications.send" },
+      { href: "/workflows", label: "Workflow builder", perm: "workflows.manage" },
+      { href: "/integrations", label: "Integration hub", perm: "integrations.manage" },
+    ],
+  },
+  {
+    title: "Administration",
+    items: [
+      { href: "/staff", label: "Staff & approvals", perm: "roles.manage" },
+      { href: "/reports", label: "Reports", perm: "reports.view" },
+      { href: "/security", label: "Security center", perm: "security.manage" },
+      { href: "/backups", label: "Backups & recovery", perm: "backups.manage" },
+      { href: "/audit", label: "Audit log", perm: "audit.view" },
+      { href: "/settings", label: "Platform settings", perm: "settings.website" },
+    ],
+  },
 ];

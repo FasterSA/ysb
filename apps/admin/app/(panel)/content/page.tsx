@@ -18,19 +18,25 @@ const FILTERS: { key: string; label: string; where: object }[] = [
   { key: "archived", label: "Archived", where: { status: "ARCHIVED" } },
 ];
 
-export default async function Pages({ searchParams }: { searchParams: Promise<{ f?: string; q?: string }> }) {
+export default async function Pages({ searchParams }: { searchParams: Promise<{ f?: string; q?: string; template?: string }> }) {
   const actor = await requireAdmin("content.view");
   const sp = await searchParams;
   const filter = FILTERS.find((f) => f.key === sp.f) ?? FILTERS[0];
   const q = sp.q?.trim().slice(0, 80);
-  const [pages, queue] = await Promise.all([
+  const [pages, queue, customTemplates] = await Promise.all([
     prisma.page.findMany({
       where: { deletedAt: null, ...filter.where, ...(q ? { OR: [{ title: { contains: q, mode: "insensitive" } }, { slug: { contains: q, mode: "insensitive" } }] } : {}) },
       orderBy: [{ isSystem: "desc" }, { title: "asc" }],
-      include: { _count: { select: { sections: true } }, sections: { where: { OR: [{ draftData: { not: Prisma.DbNull } }, { status: { not: "PUBLISHED" } }] }, select: { id: true } } },
+      include: { _count: { select: { sections: true } }, sections: { where: { OR: [{ draftData: { not: Prisma.DbNull } }, { draftStyles: { not: Prisma.DbNull } }, { status: { not: "PUBLISHED" } }] }, select: { id: true } } },
     }),
     cms.workflowQueue(actor),
+    cms.listTemplates(actor),
   ]);
+  const templateOpts = [
+    ...customTemplates.map((t) => ({ value: t.slug, label: `[Custom] ${t.name}${t.description ? ` — ${t.description}` : ""}` })),
+    ...Object.entries(PAGE_TEMPLATES).map(([value, t]) => ({ value, label: `${t.label} — ${t.description}` })),
+  ];
+  const defaultTemplate = sp.template || customTemplates.find((t) => t.isDefault)?.slug || "information";
   return (
     <>
       <PageTitle
@@ -89,7 +95,7 @@ export default async function Pages({ searchParams }: { searchParams: Promise<{ 
             <ActionForm action={createPage} className="space-y-3 p-5">
               <FInput name="title" label="Page name" required />
               <FInput name="slug" label="Address" required hint="lowercase-with-dashes, e.g. startup-week" />
-              <FSelect name="template" label="Template" options={Object.entries(PAGE_TEMPLATES).map(([value, t]) => ({ value, label: `${t.label} — ${t.description}` }))} defaultValue="information" />
+              <FSelect name="template" label="Template" options={templateOpts} defaultValue={defaultTemplate} />
               <FInput name="seoTitle" label="SEO title" hint="Optional. Max 70 characters." maxLength={70} />
               <FInput name="seoDescription" label="Meta description" hint="Optional. Max 170 characters." maxLength={170} />
               <Submit size="sm">Create page</Submit>

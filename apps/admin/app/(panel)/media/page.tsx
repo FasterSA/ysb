@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { cms, publicUrl, storageMode } from "@ysb/core";
-import { Alert, Card, CardHeader, EmptyState, PageTitle, Pagination, fmtDate } from "@ysb/ui";
+import { Alert, Card, CardHeader, EmptyState, PageTitle, Pagination, Stat, fmtDate } from "@ysb/ui";
 import { ActionButton, ActionForm, FInput, FSelect, Submit } from "@/components/form";
 import { deleteMedia, replaceMedia, updateMedia, uploadMedia } from "@/app/actions/cms";
+import { createMediaFolder, deleteMediaFolder } from "@/app/actions/platform";
 import { requireAdmin } from "@/lib/session";
 
 export const metadata = { title: "Media library" };
@@ -13,7 +14,11 @@ const DEFAULT_CATEGORIES = ["General", "Events", "Campus", "Founders", "Partners
 export default async function Media({ searchParams }: { searchParams: Promise<{ q?: string; category?: string; type?: string; page?: string; open?: string }> }) {
   const actor = await requireAdmin("content.view");
   const sp = await searchParams;
-  const res = await cms.searchMedia(actor, { q: sp.q?.slice(0, 80), category: sp.category, type: sp.type, page: Number(sp.page) || 1 });
+  const [res, stats, folders] = await Promise.all([
+    cms.searchMedia(actor, { q: sp.q?.slice(0, 80), category: sp.category, type: sp.type, page: Number(sp.page) || 1 }),
+    cms.mediaStorageStats(actor),
+    cms.listMediaFolders(actor),
+  ]);
   const categories = [...new Set([...DEFAULT_CATEGORIES, ...res.categories.map((c) => c.name)])].sort();
   const canUpload = actor.permissions.has("media.upload");
   const canManage = actor.permissions.has("media.manage");
@@ -25,7 +30,32 @@ export default async function Media({ searchParams }: { searchParams: Promise<{ 
   const usage = open ? await cms.mediaUsage(open.key) : [];
   return (
     <>
-      <PageTitle title="Media library" description="Images and PDF documents for pages, stories, team, partners and social sharing. Large images are resized and compressed automatically." />
+      <PageTitle title="Digital Asset Management (Media library)" description="Images and PDF documents for pages, stories, team, partners and social sharing. Automatic optimization, SHA-256 duplicate tracking, folders, tags, and versioned replacement." />
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="Total assets" value={stats.totalFiles} />
+        <Stat label="Storage used" value={kb(stats.totalBytes)} />
+        <Stat label="Images / PDFs" value={`${stats.images} / ${stats.docs}`} />
+        <Stat label="Duplicate groups" value={stats.duplicateGroups} />
+      </div>
+      {canManage && (
+        <Card className="mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-ink-500 uppercase">Folders:</span>
+              {folders.length ? folders.map((f) => (
+                <span key={f.id} className="inline-flex items-center gap-1 rounded-md border border-ink-200 bg-ink-50 px-2 py-1">
+                  {f.name} ({f._count.assets})
+                  <ActionButton action={deleteMediaFolder} fields={{ id: f.id }} variant="ghost" className="inline">✕</ActionButton>
+                </span>
+              )) : <span className="text-ink-400">None yet</span>}
+            </div>
+            <ActionForm action={createMediaFolder} className="flex items-end gap-2" onSuccessReset>
+              <FInput name="name" label="New folder" placeholder="e.g. Summit 2027" className="w-44" />
+              <Submit size="sm" variant="outline">Add folder</Submit>
+            </ActionForm>
+          </div>
+        </Card>
+      )}
       {storageMode() === "local" && <Alert className="mb-4">Files are stored on the server disk. Configure S3-compatible storage (S3_* variables) for production scale and back up the storage directory.</Alert>}
       <div className="grid gap-6 xl:grid-cols-[1fr_340px]">
         <div>

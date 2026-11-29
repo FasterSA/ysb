@@ -2,6 +2,7 @@ import { members, PERMISSIONS } from "@ysb/core";
 import { Badge, Card, CardHeader, PageTitle } from "@ysb/ui";
 import { ActionButton, ActionForm, FCheckbox, FInput, Submit } from "@/components/form";
 import { deleteRole, saveRole } from "@/app/actions/admin";
+import { duplicateRole, toggleRoleDisabled } from "@/app/actions/platform";
 import { requireAdmin } from "@/lib/session";
 
 export const metadata = { title: "Roles & permissions" };
@@ -34,6 +35,7 @@ export default async function Roles() {
               <span className="font-medium">{r.name}</span>
               {r.isStaff && <Badge tone="navy">Staff</Badge>}
               {r.isSystem && <Badge>System</Badge>}
+              {r.disabled && <Badge tone="red">Disabled</Badge>}
               <span className="text-sm text-ink-500">{r.description}</span>
               <span className="ml-auto text-xs text-ink-500">{r._count.users} members · {r.permissions.length} permissions</span>
             </summary>
@@ -54,7 +56,21 @@ export default async function Roles() {
               ) : (
                 <div className="flex flex-wrap gap-1">{r.permissions.map((p) => <Badge key={p.permissionId} tone="outline">{p.permission.key}</Badge>)}</div>
               )}
-              {canManage && !r.isSystem && <ActionButton action={deleteRole} fields={{ id: r.id }} variant="danger" className="mt-3" confirm={`Delete role ${r.name}?`} confirmLabel="Delete">Delete role</ActionButton>}
+              {canManage && r.key !== "super_admin" && (
+                <div className="mt-3 flex flex-wrap gap-2 border-t border-ink-100 pt-3">
+                  <ActionButton action={duplicateRole} fields={{ id: r.id }} variant="outline">
+                    Duplicate role
+                  </ActionButton>
+                  <ActionButton action={toggleRoleDisabled} fields={{ id: r.id, disabled: r.disabled ? "0" : "1" }} variant="outline" confirm={r.disabled ? `Re-enable role ${r.name}?` : `Disable role ${r.name}? Staff with only this role will lose Admin access.`} confirmLabel={r.disabled ? "Enable" : "Disable"}>
+                    {r.disabled ? "Enable role" : "Disable role"}
+                  </ActionButton>
+                  {!r.isSystem && (
+                    <ActionButton action={deleteRole} fields={{ id: r.id }} variant="danger" confirm={`Delete role ${r.name}?`} confirmLabel="Delete">
+                      Delete role
+                    </ActionButton>
+                  )}
+                </div>
+              )}
             </div>
           </details>
         ))}

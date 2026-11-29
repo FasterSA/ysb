@@ -2,8 +2,11 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { ArrowRight, Clock, Download, FileText, MapPin, Plus, Quote, Wifi } from "lucide-react";
 import { prisma } from "@ysb/db";
-import { EVENT_TYPE_LABEL, cms, content, directory, learning, settings, videoEmbedUrl } from "@ysb/core";
+import { EVENT_TYPE_LABEL, cms, content, directory, learning, settings, videoEmbedUrl, type SectionStyles } from "@ysb/core";
 import { ButtonLink, Markdown, cn, fmtDate, fmtNum } from "@ysb/ui";
+import { NewsletterForm } from "./newsletter-form";
+import { ActionForm, FInput, FSelect, FTextarea, Submit } from "./form";
+import { submitContact } from "@/app/actions/site";
 
 import { mediaUrl } from "@/lib/media";
 import { JsonLd } from "@/lib/seo";
@@ -14,7 +17,7 @@ import { DateStamp, FounderCard, MentorRow, StartupRow, StoryCard, seatsInfo } f
 import { Chip, Heading, MoreLink, Monogram, Portrait, Section, daysUntil, splitProgramme, type Tone } from "./site";
 
 type D = Record<string, unknown>;
-type SectionRow = { id: string; key: string; type: string; data: unknown };
+type SectionRow = { id: string; key: string; type: string; data: unknown; styles?: unknown };
 const s = (v: unknown) => (typeof v === "string" ? v : "");
 const n = (v: unknown, d: number) => (typeof v === "number" && v > 0 ? v : d);
 const list = (v: unknown) => (Array.isArray(v) ? (v as D[]) : []);
@@ -23,16 +26,34 @@ const tz = "Asia/Dhaka";
 /** Sections with a fixed surface. Everything else alternates paper / mist so pages keep a rhythm whatever order editors choose. */
 const FIXED: Record<string, Tone> = { hero: "paper", pageHeader: "mist", stats: "forest", cta: "brand" };
 
-/** Renders whitelisted CMS section types. Content comes from the database; layout stays in code. */
+/** Renders whitelisted CMS section types. Content and safe style tokens come from the database. */
 export async function Sections({ sections }: { sections: SectionRow[] }) {
   const out = [];
   let alt = false;
   for (const sec of sections) {
+    const st = (sec.styles ?? {}) as SectionStyles;
     const fixed = FIXED[sec.type];
-    const tone: Tone = fixed ?? (alt ? "mist" : "paper");
+    const overrideTone = st.surface && st.surface !== "auto" ? (st.surface as Tone) : undefined;
+    const tone: Tone = overrideTone ?? fixed ?? (alt ? "mist" : "paper");
     const node = await renderSection(sec, tone);
     if (!node) continue;
-    out.push(<div key={sec.id}>{node}</div>);
+    const visClass = cn(
+      st.hideMobile && "hidden md:block",
+      st.hideDesktop && "md:hidden",
+      st.textAlign === "center" && "text-center",
+      st.textAlign === "right" && "text-right",
+      st.paddingY === "none" && "[&>section]:py-0",
+      st.paddingY === "sm" && "[&>section]:py-8",
+      st.paddingY === "lg" && "[&>section]:py-24",
+    );
+    const inlineStyle: React.CSSProperties = {};
+    if (st.bgColor) inlineStyle.backgroundColor = st.bgColor;
+    if (st.textColor) inlineStyle.color = st.textColor;
+    out.push(
+      <div key={sec.id} className={visClass || undefined} style={Object.keys(inlineStyle).length ? inlineStyle : undefined}>
+        {node}
+      </div>,
+    );
     // After a fixed surface, the next flexible section starts on the contrasting neutral.
     alt = fixed ? fixed === "paper" : !alt;
   }
@@ -891,6 +912,139 @@ async function renderSection(sec: SectionRow, tone: Tone): Promise<React.ReactNo
             </ul>
           )}
         </Section>
+      );
+    }
+
+    case "columns": {
+      const items = list(d.items).filter((c) => s(c.title) || s(c.body));
+      if (!items.length) return null;
+      const cols = s(d.columns) === "3" ? "md:grid-cols-3" : "md:grid-cols-2";
+      return (
+        <Section tone={tone} labelledBy={s(d.title) ? hid : undefined}>
+          {s(d.title) && <Heading id={hid} eyebrow={s(d.eyebrow)} title={s(d.title)} body={s(d.body)} className="mb-10" />}
+          <div className={cn("grid gap-8", cols)}>
+            {items.map((c, i) => (
+              <div key={i} className="rounded-[var(--radius-card)] border border-ink-200 bg-white p-6">
+                {s(c.badge) && <p className="kicker mb-2">{s(c.badge)}</p>}
+                {s(c.title) && <h3 className="title">{s(c.title)}</h3>}
+                {s(c.body) && <p className="mt-2 text-body text-ink-600">{s(c.body)}</p>}
+                {s(c.href) && (
+                  <Link href={s(c.href)} className="mt-4 inline-flex items-center gap-1 text-small font-semibold text-brand-700 hover:text-brand-800">
+                    {s(c.linkLabel) || "Learn more"} <ArrowRight className="size-4" aria-hidden />
+                  </Link>
+                )}
+              </div>
+            ))}
+          </div>
+        </Section>
+      );
+    }
+
+    case "cards": {
+      const items = list(d.items).filter((c) => s(c.title) || s(c.body));
+      if (!items.length) return null;
+      const cols = s(d.columns) === "4" ? "sm:grid-cols-2 lg:grid-cols-4" : s(d.columns) === "2" ? "md:grid-cols-2" : "md:grid-cols-3";
+      return (
+        <Section tone={tone} labelledBy={s(d.title) ? hid : undefined}>
+          {s(d.title) && <Heading id={hid} eyebrow={s(d.eyebrow)} title={s(d.title)} body={s(d.body)} className="mb-10" />}
+          <div className={cn("grid gap-6", cols)}>
+            {items.map((c, i) => {
+              const img = mediaUrl(s(c.imageKey));
+              return (
+                <article key={i} className="flex flex-col overflow-hidden rounded-[var(--radius-card)] border border-ink-200 bg-white">
+                  {img && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={img} alt={s(c.title)} className="aspect-[16/10] w-full object-cover" />
+                  )}
+                  <div className="flex flex-1 flex-col p-6">
+                    {s(c.badge) && <Chip tone="brand" className="mb-3 w-fit">{s(c.badge)}</Chip>}
+                    {s(c.title) && <h3 className="title">{s(c.title)}</h3>}
+                    {s(c.body) && <p className="mt-2 flex-1 text-small text-ink-600">{s(c.body)}</p>}
+                    {s(c.href) && (
+                      <Link href={s(c.href)} className="mt-4 inline-flex items-center gap-1 text-small font-semibold text-brand-700">
+                        {s(c.linkLabel) || "Explore"} <ArrowRight className="size-4" aria-hidden />
+                      </Link>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </Section>
+      );
+    }
+
+    case "buttonRow": {
+      const items = list(d.items).filter((b) => s(b.label) && s(b.href));
+      if (!items.length) return null;
+      const align = s(d.align) === "center" ? "justify-center text-center" : s(d.align) === "right" ? "justify-end text-right" : "justify-start";
+      return (
+        <Section tone={tone}>
+          {s(d.title) && <h2 className={cn("display-3 mb-5", s(d.align) === "center" && "text-center", s(d.align) === "right" && "text-right")}>{s(d.title)}</h2>}
+          <div className={cn("flex flex-wrap gap-3", align)}>
+            {items.map((b, i) => (
+              <ButtonLink key={i} href={s(b.href)} variant={(s(b.variant) as "primary" | "outline" | "navy") || "primary"} size="lg">
+                {s(b.label)}
+              </ButtonLink>
+            ))}
+          </div>
+        </Section>
+      );
+    }
+
+    case "newsletter":
+      return (
+        <Section tone={tone} labelledBy={s(d.title) ? hid : undefined}>
+          <div className="mx-auto max-w-2xl rounded-[var(--radius-panel)] border border-ink-200 bg-white p-8 text-center sm:p-10">
+            {s(d.eyebrow) && <p className="kicker mb-2">{s(d.eyebrow)}</p>}
+            <h2 id={hid} className="display-3">{s(d.title) || "Stay updated"}</h2>
+            {s(d.body) && <p className="mt-3 text-body text-ink-600">{s(d.body)}</p>}
+            <div className="mx-auto mt-6 max-w-md text-left">
+              <NewsletterForm source={`page:${sec.key}`} buttonLabel={s(d.buttonLabel) || "Subscribe"} placeholder={s(d.placeholder) || "Enter your email"} />
+            </div>
+          </div>
+        </Section>
+      );
+
+    case "contactForm":
+      return (
+        <Section tone={tone} labelledBy={s(d.title) ? hid : undefined}>
+          <div className="mx-auto max-w-2xl">
+            {s(d.title) && <Heading id={hid} eyebrow={s(d.eyebrow)} title={s(d.title)} body={s(d.body)} className="mb-8" />}
+            <div className="rounded-[var(--radius-panel)] border border-ink-200 bg-white p-6 sm:p-8">
+              <ActionForm action={submitContact} className="space-y-4" onSuccessReset>
+                <input type="text" name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden />
+                <FSelect
+                  name="type"
+                  label="Topic"
+                  defaultValue={s(d.defaultType) || "GENERAL"}
+                  options={[
+                    { value: "GENERAL", label: "General inquiry" },
+                    { value: "PARTNERSHIP", label: "Partnership" },
+                    { value: "CAMPUS_CLUB", label: "Campus club" },
+                    { value: "MEDIA", label: "Media" },
+                    { value: "MEMBER_SUPPORT", label: "Member support" },
+                  ]}
+                />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <FInput name="name" label="Your name" required />
+                  <FInput name="email" type="email" label="Email" required />
+                </div>
+                <FInput name="subject" label="Subject" required />
+                <FTextarea name="message" label="Message" rows={4} required />
+                <Submit>Send message</Submit>
+              </ActionForm>
+            </div>
+          </div>
+        </Section>
+      );
+
+    case "spacer": {
+      const h = s(d.size) === "lg" ? "py-12" : s(d.size) === "sm" ? "py-3" : "py-6";
+      return (
+        <div className={cn("container-page", h)} aria-hidden={!d.divider}>
+          {d.divider ? <hr className="border-ink-200" /> : null}
+        </div>
       );
     }
 

@@ -10,9 +10,10 @@
  *
  * Every permission check happens here, on the server.
  */
-import { prisma, Prisma, type ContentStatus } from "@ysb/db";
+import { createHash } from "node:crypto";
+import { prisma, Prisma, type ContentStatus, type Visibility } from "@ysb/db";
 import { audit } from "../audit";
-import { BLOCKABLE_TYPES, cleanSectionData, PAGE_TEMPLATES, SECTION_TYPE_MAP } from "../cms-types";
+import { BLOCKABLE_TYPES, cleanSectionData, cleanSectionStyles, PAGE_TEMPLATES, SECTION_TYPE_MAP } from "../cms-types";
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from "../errors";
 import { assertCan, requireActor, type Actor } from "../rbac";
 import { deleteFile, IMAGE_TYPES, putFile, DOC_TYPES } from "../storage";
@@ -80,8 +81,16 @@ async function applyPublish(kind: ContentKind, id: string, actor: Actor | null) 
     if (kind === "page") {
       const drafts = await tx.pageSection.findMany({ where: { pageId: id } });
       for (const s of drafts)
-        if (s.draftData !== null || s.status !== "PUBLISHED")
-          await tx.pageSection.update({ where: { id: s.id }, data: { data: (s.draftData ?? s.data) as Prisma.InputJsonValue, draftData: Prisma.DbNull, status: "PUBLISHED" } });
+        if (s.draftData !== null || s.draftStyles !== null || s.status !== "PUBLISHED")
+          await tx.pageSection.update({
+            where: { id: s.id },
+            data: {
+              data: (s.draftData ?? s.data) as Prisma.InputJsonValue,
+              draftData: Prisma.DbNull,
+              ...(s.draftStyles !== null ? { styles: s.draftStyles as Prisma.InputJsonValue, draftStyles: Prisma.DbNull } : {}),
+              status: "PUBLISHED",
+            },
+          });
     } else {
       const art = kind === "news" ? await tx.newsArticle.findUniqueOrThrow({ where: { id } }) : await tx.story.findUniqueOrThrow({ where: { id } });
       if (art.draft) await update(kind, id, { ...(art.draft as object), draft: Prisma.DbNull }, tx);
@@ -208,8 +217,8 @@ async function snapshot(kind: ContentKind | "policy", id: string, label: string,
   if (kind === "page") {
     const p = await prisma.page.findUniqueOrThrow({ where: { id }, include: { sections: { orderBy: { sortOrder: "asc" } } } });
     snap = {
-      title: p.title, seoTitle: p.seoTitle, seoDescription: p.seoDescription, ogTitle: p.ogTitle, ogDescription: p.ogDescription, ogImageKey: p.ogImageKey, canonicalUrl: p.canonicalUrl, noIndex: p.noIndex,
-      sections: p.sections.map((s) => ({ key: s.key, type: s.type, data: s.data, visible: s.visible, sortOrder: s.sortOrder })),
+      title: p.title, seoTitle: p.seoTitle, seoDescription: p.seoDescription, ogTitle: p.ogTitle, ogDescription: p.ogDescription, ogImageKey: p.ogImageKey, canonicalUrl: p.canonicalUrl, noIndex: p.noIndex, visibility: p.visibility,
+      sections: p.sections.map((s) => ({ key: s.key, type: s.type, data: s.data, styles: s.styles, visible: s.visible, sortOrder: s.sortOrder })),
     };
   } else if (kind === "policy") {
     const p = await prisma.policy.findUniqueOrThrow({ where: { id } });
@@ -278,14 +287,23 @@ export async function restoreRevision(actorIn: Actor, revisionId: string) {
 export async function createPageFromTemplate(actorIn: Actor, input: Record<string, unknown>) {
   const actor = assertCan(actorIn, "content.edit");
   const v = parse(pageSchema, input);
-  const template = PAGE_TEMPLATES[String(input.template ?? "blank")] ? String(input.template ?? "blank") : "blank";
   if (await prisma.page.findUnique({ where: { slug: v.slug } })) throw new ValidationError({ slug: "Already in use" });
-  const sections = PAGE_TEMPLATES[template].sections.map((s, i) => {
-    const data = cleanSectionData(s.type, { ...s.data, ...(s.type === "pageHeader" ? { title: v.title } : {}) }) as Prisma.InputJsonValue;
-    return { key: `${s.type}-${i}`, type: s.type, data, draftData: data, status: "DRAFT" as ContentStatus, sortOrder: i };
-  });
-  const page = await prisma.page.create({ data: { ...v, template, status: "DRAFT", sections: { create: sections } } });
-  await audit({ actor, action: "content.page_create", summary: `Created page “${v.title}” (${PAGE_TEMPLATES[template].label})`, targetType: "page", targetId: page.id });
+  const tplKey = String(input.template ?? "blank");
+  const dbTpl = await prisma.pageTemplate.findFirst({ where: { OR: [{ id: tplKey }, { slug: tplKey }] } });
+  const tplSections: { type: string; data: Record<string, unknown>; styles?: Record<string, unknown> }[] = dbTpl
+    ? ((dbTpl.sections as { type: string; data: Record<string, unknown>; styles?: Record<string, unknown> }[]) ?? [])
+    : (PAGE_TEMPLATES[tplKey] ?? PAGE_TEMPLATES.blank).sections;
+  const tplLabel = dbTpl?.name ?? (PAGE_TEMPLATES[tplKey] ?? PAGE_TEMPLATES.blank).label;
+  const visibility: Visibility = input.visibility === "MEMBERS" ? "MEMBERS" : input.visibility === "PRIVATE" ? "PRIVATE" : "PUBLIC";
+  const sections = tplSections
+    .filter((s) => SECTION_TYPE_MAP[s.type])
+    .map((s, i) => {
+      const data = cleanSectionData(s.type, { ...s.data, ...(s.type === "pageHeader" ? { title: v.title } : {}) }) as Prisma.InputJsonValue;
+      const styles = s.styles ? (cleanSectionStyles(s.styles) as Prisma.InputJsonValue) : undefined;
+      return { key: `${s.type}-${i}`, type: s.type, data, draftData: data, ...(styles ? { styles, draftStyles: styles } : {}), status: "DRAFT" as ContentStatus, sortOrder: i };
+    });
+  const page = await prisma.page.create({ data: { ...v, template: dbTpl?.slug ?? (PAGE_TEMPLATES[tplKey] ? tplKey : "blank"), visibility, status: "DRAFT", sections: { create: sections } } });
+  await audit({ actor, action: "content.page_create", summary: `Created page “${v.title}” (${tplLabel})`, targetType: "page", targetId: page.id });
   return page;
 }
 
@@ -310,6 +328,7 @@ export async function updatePageSeo(actorIn: Actor, id: string, input: Record<st
   const v = parse(seoSchema, input);
   const title = String(input.title ?? "").trim().slice(0, 160) || page.title;
   const data: Record<string, unknown> = { title, seoTitle: v.seoTitle ?? null, seoDescription: v.seoDescription ?? null, ogTitle: v.ogTitle ?? null, ogDescription: v.ogDescription ?? null, ogImageKey: v.ogImageKey ?? null, canonicalUrl: v.canonicalUrl ?? null, noIndex: v.noIndex };
+  if (input.visibility && ["PUBLIC", "MEMBERS", "PRIVATE"].includes(String(input.visibility))) data.visibility = String(input.visibility);
   const page2 = await prisma.page.findUniqueOrThrow({ where: { id } });
   if (input.slug !== undefined && String(input.slug) !== page2.slug) {
     if (page2.isSystem) throw new ValidationError({ slug: "System page addresses are fixed" });
@@ -381,27 +400,182 @@ export async function deleteArticle(actorIn: Actor, kind: "news" | "story", id: 
 
 // ───────── Reusable blocks ─────────
 
-export async function listBlocks(actor: Actor) {
+export async function listBlocks(actor: Actor, f: { q?: string; category?: string } = {}) {
   assertCan(actor, "content.view");
-  return prisma.contentBlock.findMany({ orderBy: { name: "asc" } });
+  return prisma.contentBlock.findMany({
+    where: {
+      ...(f.category ? { category: f.category } : {}),
+      ...(f.q ? { OR: [{ name: { contains: f.q, mode: "insensitive" } }, { description: { contains: f.q, mode: "insensitive" } }] } : {}),
+    },
+    orderBy: [{ category: "asc" }, { name: "asc" }],
+  });
 }
 
-export async function saveBlock(actorIn: Actor, id: string | null, input: { name?: string; type?: string; data?: Record<string, unknown> }) {
+export async function saveBlock(actorIn: Actor, id: string | null, input: { name?: string; category?: string; description?: string; type?: string; data?: Record<string, unknown> }) {
   // Blocks are live wherever they're placed, so changing one is a publishing action.
   const actor = assertCan(actorIn, "content.publish");
   const name = String(input.name ?? "").trim().slice(0, 120);
   if (name.length < 2) throw new ValidationError({ name: "Give the block a name" });
+  const category = String(input.category ?? "General").trim().slice(0, 60) || "General";
+  const description = input.description !== undefined ? String(input.description ?? "").trim().slice(0, 300) || null : undefined;
   if (id) {
     const b = await prisma.contentBlock.findUniqueOrThrow({ where: { id } });
-    await prisma.contentBlock.update({ where: { id }, data: { name, data: cleanSectionData(b.type, input.data ?? (b.data as Record<string, unknown>)) as Prisma.InputJsonValue } });
+    await prisma.contentRevision.create({
+      data: { entityType: "block", entityId: id, label: "Before update", snapshot: { name: b.name, category: b.category, data: b.data } as Prisma.InputJsonValue, createdById: actor.id },
+    });
+    await prisma.contentBlock.update({
+      where: { id },
+      data: {
+        name,
+        category,
+        ...(description !== undefined ? { description } : {}),
+        data: cleanSectionData(b.type, input.data ?? (b.data as Record<string, unknown>)) as Prisma.InputJsonValue,
+      },
+    });
     await audit({ actor, action: "content.block_save", summary: `Updated reusable block “${name}”`, targetType: "block", targetId: id });
     return b;
   }
   const type = String(input.type ?? "");
   if (!BLOCKABLE_TYPES.includes(type)) throw new ValidationError({ type: "Choose a block type" });
-  const b = await prisma.contentBlock.create({ data: { name, type, data: cleanSectionData(type, { title: name }) as Prisma.InputJsonValue } });
+  const initialData = input.data ? cleanSectionData(type, input.data) : cleanSectionData(type, { title: name });
+  const b = await prisma.contentBlock.create({ data: { name, category, description: description ?? null, type, data: initialData as Prisma.InputJsonValue } });
   await audit({ actor, action: "content.block_create", summary: `Created reusable block “${name}”`, targetType: "block", targetId: b.id });
   return b;
+}
+
+export async function duplicateBlock(actorIn: Actor, id: string) {
+  const actor = assertCan(actorIn, "content.publish");
+  const src = await prisma.contentBlock.findUniqueOrThrow({ where: { id } });
+  const copy = await prisma.contentBlock.create({
+    data: { name: `${src.name} (copy)`, category: src.category, description: src.description, type: src.type, data: src.data as Prisma.InputJsonValue },
+  });
+  await audit({ actor, action: "content.block_duplicate", summary: `Duplicated reusable block “${src.name}”`, targetType: "block", targetId: copy.id });
+  return copy;
+}
+
+export async function blockUsagePages(blockId: string) {
+  return prisma.$queryRaw<{ pageId: string; title: string; slug: string }[]>`
+    SELECT DISTINCT p.id AS "pageId", p.title, p.slug
+    FROM "PageSection" s JOIN "Page" p ON p.id = s."pageId"
+    WHERE s.type = 'block' AND p."deletedAt" IS NULL
+      AND (s.data->>'blockId' = ${blockId} OR s."draftData"->>'blockId' = ${blockId})
+    ORDER BY p.title ASC`;
+}
+
+// ───────── Page templates (DB-backed + built-in) ─────────
+
+export async function listTemplates(actor: Actor) {
+  assertCan(actor, "content.view");
+  return prisma.pageTemplate.findMany({ orderBy: [{ isDefault: "desc" }, { category: "asc" }, { name: "asc" }] });
+}
+
+export async function savePageAsTemplate(actorIn: Actor, pageId: string, input: { name?: string; category?: string; description?: string; isDefault?: boolean }) {
+  const actor = assertCan(actorIn, "content.edit");
+  const page = await prisma.page.findFirst({ where: { id: pageId, deletedAt: null }, include: { sections: { orderBy: { sortOrder: "asc" } } } });
+  if (!page) throw new NotFoundError("Page");
+  const name = String(input.name ?? "").trim().slice(0, 120) || `${page.title} template`;
+  const category = String(input.category ?? "General").trim().slice(0, 60) || "General";
+  const slug = await uniqueSlug(slugify(name), (s) => prisma.pageTemplate.findUnique({ where: { slug: s } }).then(Boolean));
+  const sections = page.sections.map((s) => ({
+    type: s.type,
+    data: (s.draftData ?? s.data) as Record<string, unknown>,
+    ...(s.draftStyles ?? s.styles ? { styles: (s.draftStyles ?? s.styles) as Record<string, unknown> } : {}),
+  }));
+  if (input.isDefault) await prisma.pageTemplate.updateMany({ where: { isDefault: true }, data: { isDefault: false } });
+  const tpl = await prisma.pageTemplate.create({
+    data: { slug, name, category, description: input.description?.trim().slice(0, 300) || null, sections: sections as unknown as Prisma.InputJsonValue, isDefault: !!input.isDefault, createdById: actor.id },
+  });
+  await audit({ actor, action: "content.template_create", summary: `Saved page “${page.title}” as template “${name}”`, targetType: "template", targetId: tpl.id });
+  return tpl;
+}
+
+export async function updateTemplate(actorIn: Actor, id: string, input: { name?: string; category?: string; description?: string; isDefault?: boolean }) {
+  const actor = assertCan(actorIn, "content.edit");
+  const existing = await prisma.pageTemplate.findUnique({ where: { id } });
+  if (!existing) throw new NotFoundError("Template");
+  const name = String(input.name ?? existing.name).trim().slice(0, 120);
+  if (name.length < 2) throw new ValidationError({ name: "Give the template a name" });
+  const category = String(input.category ?? existing.category).trim().slice(0, 60) || "General";
+  if (input.isDefault) await prisma.pageTemplate.updateMany({ where: { isDefault: true, id: { not: id } }, data: { isDefault: false } });
+  const tpl = await prisma.pageTemplate.update({
+    where: { id },
+    data: { name, category, description: input.description?.trim().slice(0, 300) || null, isDefault: !!input.isDefault },
+  });
+  await audit({ actor, action: "content.template_update", summary: `Updated template “${name}”`, targetType: "template", targetId: id });
+  return tpl;
+}
+
+export async function duplicateTemplate(actorIn: Actor, id: string) {
+  const actor = assertCan(actorIn, "content.edit");
+  const src = await prisma.pageTemplate.findUnique({ where: { id } });
+  if (!src) throw new NotFoundError("Template");
+  const slug = await uniqueSlug(`${src.slug}-copy`, (s) => prisma.pageTemplate.findUnique({ where: { slug: s } }).then(Boolean));
+  const copy = await prisma.pageTemplate.create({
+    data: { slug, name: `${src.name} (copy)`, category: src.category, description: src.description, sections: src.sections as Prisma.InputJsonValue, isDefault: false, isSystem: false, createdById: actor.id },
+  });
+  await audit({ actor, action: "content.template_duplicate", summary: `Duplicated template “${src.name}”`, targetType: "template", targetId: copy.id });
+  return copy;
+}
+
+export async function deleteTemplate(actorIn: Actor, id: string) {
+  const actor = assertCan(actorIn, "content.publish");
+  const tpl = await prisma.pageTemplate.findUnique({ where: { id } });
+  if (!tpl) throw new NotFoundError("Template");
+  if (tpl.isSystem) throw new AppError("System templates cannot be deleted", 409);
+  await prisma.pageTemplate.delete({ where: { id } });
+  await audit({ actor, action: "content.template_delete", summary: `Deleted template “${tpl.name}”`, targetType: "template", targetId: id });
+}
+
+export async function importTemplate(actorIn: Actor, rawJson: string) {
+  const actor = assertCan(actorIn, "content.edit");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new ValidationError({ json: "Invalid JSON" });
+  }
+  if (!parsed || typeof parsed !== "object") throw new ValidationError({ json: "Template JSON must be an object" });
+  const obj = parsed as Record<string, unknown>;
+  const name = String(obj.name ?? "").trim().slice(0, 120);
+  if (name.length < 2) throw new ValidationError({ json: "Template JSON must include a valid name" });
+  const rawSections = Array.isArray(obj.sections) ? obj.sections : [];
+  if (!rawSections.length || rawSections.length > 40) throw new ValidationError({ json: "Template must include between 1 and 40 sections" });
+  const cleanedSections = rawSections.map((item) => {
+    const s = (item ?? {}) as Record<string, unknown>;
+    const type = String(s.type ?? "");
+    if (!SECTION_TYPE_MAP[type]) throw new ValidationError({ json: `Unsupported section type: ${type}` });
+    return {
+      type,
+      data: cleanSectionData(type, (s.data ?? {}) as Record<string, unknown>),
+      ...(s.styles ? { styles: cleanSectionStyles(s.styles) } : {}),
+    };
+  });
+  const category = String(obj.category ?? "Imported").trim().slice(0, 60) || "Imported";
+  const slug = await uniqueSlug(slugify(name), (s) => prisma.pageTemplate.findUnique({ where: { slug: s } }).then(Boolean));
+  const tpl = await prisma.pageTemplate.create({
+    data: { slug, name, category, description: String(obj.description ?? "").trim().slice(0, 300) || null, sections: cleanedSections as unknown as Prisma.InputJsonValue, createdById: actor.id },
+  });
+  await audit({ actor, action: "content.template_import", summary: `Imported template “${name}”`, targetType: "template", targetId: tpl.id });
+  return tpl;
+}
+
+// ───────── Newsletter subscribers ─────────
+
+export async function subscribeNewsletter(emailRaw: string, nameRaw?: string, source = "footer") {
+  const email = String(emailRaw ?? "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) throw new ValidationError({ email: "Enter a valid email address" });
+  const name = nameRaw ? String(nameRaw).trim().slice(0, 120) : null;
+  const sub = await prisma.newsletterSubscriber.upsert({
+    where: { email },
+    create: { email, name, source: source.slice(0, 40), status: "SUBSCRIBED" },
+    update: { status: "SUBSCRIBED", unsubscribedAt: null, ...(name ? { name } : {}) },
+  });
+  return sub;
+}
+
+export async function listNewsletterSubscribers(actor: Actor) {
+  assertCan(actor, "content.view");
+  return prisma.newsletterSubscriber.findMany({ orderBy: { createdAt: "desc" }, take: 500 });
 }
 
 export async function deleteBlock(actorIn: Actor, id: string) {
@@ -497,8 +671,31 @@ export async function uploadMedia(actorIn: Actor, file: { name: string; data: Bu
   if (!mime || !MEDIA_TYPES.includes(mime)) throw new ValidationError({ file: "Upload a JPG, PNG, WebP or PDF file" });
   if (mime.startsWith("image/") && !m.alt) throw new ValidationError({ alt: "Describe the image for people using screen readers" });
   const o = await optimise(file.data, mime);
+  const checksum = createHash("sha256").update(o.data).digest("hex");
+  const tags = String(meta.tags ?? "")
+    .split(",")
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, 15);
+  const folderId = meta.folderId ? String(meta.folderId).trim() || null : null;
   const stored = await putFile({ data: o.data, visibility: "public", folder: mime === "application/pdf" ? "docs" : "cms", allowed: MEDIA_TYPES, maxBytes: MAX_MEDIA_BYTES });
-  const row = await prisma.mediaAsset.create({ data: { key: stored.key, fileName: file.name.slice(0, 200), mimeType: stored.mime, sizeBytes: stored.size, alt: m.alt ?? null, caption: m.caption ?? null, category: m.category, width: o.width, height: o.height, uploadedById: actor.id } });
+  const row = await prisma.mediaAsset.create({
+    data: {
+      key: stored.key,
+      fileName: file.name.slice(0, 200),
+      mimeType: stored.mime,
+      sizeBytes: stored.size,
+      alt: m.alt ?? null,
+      caption: m.caption ?? null,
+      category: m.category,
+      folderId,
+      tags,
+      checksum,
+      width: o.width,
+      height: o.height,
+      uploadedById: actor.id,
+    },
+  });
   await audit({ actor, action: "media.upload", summary: `Uploaded ${file.name}`, targetType: "media", targetId: row.id });
   return row;
 }
@@ -514,13 +711,51 @@ export async function updateMediaMeta(actorIn: Actor, id: string, meta: Record<s
   const actor = requireActor(actorIn);
   await assertMediaEditable(actor, id);
   const m = parse(mediaMetaSchema, meta);
-  await prisma.mediaAsset.update({ where: { id }, data: { alt: m.alt ?? null, caption: m.caption ?? null, category: m.category } });
+  const tags = meta.tags !== undefined
+    ? String(meta.tags ?? "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 15)
+    : undefined;
+  const folderId = meta.folderId !== undefined ? (String(meta.folderId ?? "").trim() || null) : undefined;
+  await prisma.mediaAsset.update({
+    where: { id },
+    data: { alt: m.alt ?? null, caption: m.caption ?? null, category: m.category, ...(tags !== undefined ? { tags } : {}), ...(folderId !== undefined ? { folderId } : {}) },
+  });
   await audit({ actor, action: "media.update", summary: "Updated media details", targetType: "media", targetId: id });
 }
 
+export async function listMediaFolders(actor: Actor) {
+  assertCan(actor, "content.view");
+  return prisma.mediaFolder.findMany({ orderBy: { name: "asc" }, include: { _count: { select: { assets: true } } } });
+}
+
+export async function createMediaFolder(actorIn: Actor, nameRaw: string, parentId?: string | null) {
+  const actor = assertCan(actorIn, "media.manage");
+  const name = String(nameRaw ?? "").trim().slice(0, 80);
+  if (name.length < 2) throw new ValidationError({ name: "Enter a folder name" });
+  const row = await prisma.mediaFolder.create({ data: { name, parentId: parentId || null } });
+  await audit({ actor, action: "media.folder_create", summary: `Created media folder “${name}”`, targetType: "media_folder", targetId: row.id });
+  return row;
+}
+
+export async function deleteMediaFolder(actorIn: Actor, id: string) {
+  const actor = assertCan(actorIn, "media.manage");
+  const row = await prisma.mediaFolder.delete({ where: { id } });
+  await audit({ actor, action: "media.folder_delete", summary: `Deleted media folder “${row.name}”`, targetType: "media_folder", targetId: id });
+}
+
+export async function mediaStorageStats(actor: Actor) {
+  assertCan(actor, "content.view");
+  const [agg, images, docs, dupes] = await Promise.all([
+    prisma.mediaAsset.aggregate({ _sum: { sizeBytes: true }, _count: { _all: true } }),
+    prisma.mediaAsset.count({ where: { mimeType: { startsWith: "image/" } } }),
+    prisma.mediaAsset.count({ where: { mimeType: "application/pdf" } }),
+    prisma.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM (SELECT checksum FROM "MediaAsset" WHERE checksum IS NOT NULL GROUP BY checksum HAVING count(*) > 1) t`,
+  ]);
+  return { totalFiles: agg._count._all, totalBytes: agg._sum.sizeBytes ?? 0, images, docs, duplicateGroups: Number(dupes[0]?.n ?? 0) };
+}
+
 /**
- * Replaces the file behind a media item. Files are cached for a long time, so the new file gets a
- * new address and every reference to the old one (sections, blocks, articles, settings…) is updated.
+ * Replaces the file behind a media item. Preserves previous version metadata in MediaVersion,
+ * updates every reference across sections/blocks/articles/settings, and increments version.
  */
 export async function replaceMedia(actorIn: Actor, id: string, file: { data: Buffer }) {
   const actor = requireActor(actorIn);
@@ -529,10 +764,14 @@ export async function replaceMedia(actorIn: Actor, id: string, file: { data: Buf
   const mime = sniffMime(file.data);
   if (mime !== row.mimeType) throw new ValidationError({ file: `Upload the same type of file (${row.mimeType.split("/")[1].toUpperCase()})` });
   const o = await optimise(file.data, mime);
+  const checksum = createHash("sha256").update(o.data).digest("hex");
   const stored = await putFile({ data: o.data, visibility: "public", folder: mime === "application/pdf" ? "docs" : "cms", allowed: MEDIA_TYPES, maxBytes: MAX_MEDIA_BYTES });
   const [from, to] = [row.key, stored.key];
   await prisma.$transaction([
-    prisma.mediaAsset.update({ where: { id }, data: { key: to, sizeBytes: stored.size, width: o.width ?? null, height: o.height ?? null } }),
+    prisma.mediaVersion.create({
+      data: { assetId: id, version: row.version, key: from, sizeBytes: row.sizeBytes, width: row.width, height: row.height, createdById: actor.id },
+    }),
+    prisma.mediaAsset.update({ where: { id }, data: { key: to, sizeBytes: stored.size, checksum, version: row.version + 1, width: o.width ?? null, height: o.height ?? null } }),
     prisma.$executeRaw`UPDATE "PageSection" SET data = replace(data::text, ${from}, ${to})::jsonb, "draftData" = CASE WHEN "draftData" IS NULL THEN NULL ELSE replace("draftData"::text, ${from}, ${to})::jsonb END WHERE data::text LIKE ${"%" + from + "%"} OR coalesce("draftData"::text,'') LIKE ${"%" + from + "%"}`,
     prisma.$executeRaw`UPDATE "ContentBlock" SET data = replace(data::text, ${from}, ${to})::jsonb WHERE data::text LIKE ${"%" + from + "%"}`,
     prisma.$executeRaw`UPDATE "WebsiteSetting" SET value = replace(value::text, ${from}, ${to})::jsonb WHERE value::text LIKE ${"%" + from + "%"}`,

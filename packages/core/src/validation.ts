@@ -287,7 +287,7 @@ export const articleSchema = z.object({
 
 export const policySchema = z.object({ title: str(3, 160), summary: optStr(400), body: str(10, 50000), version: str(1, 20) });
 export const teamSchema = z.object({ group: z.enum(["TEAM", "ADVISORY", "GOVERNANCE"]), name: str(2, 120), role: str(2, 120), bio: optStr(1000), linkedin: optUrl, photoKey: optStr(300), visible: bool });
-export const navItemSchema = z.object({ label: str(1, 60), labelBn: optStr(60), href: str(1, 300).refine((v) => v.startsWith("/") || /^https?:\/\//.test(v), "Use a path like /about or a full URL"), description: optStr(160), visible: bool, parentId: optStr(40) });
+export const navItemSchema = z.object({ label: str(1, 60), labelBn: optStr(60), href: str(1, 300).refine((v) => v.startsWith("/") || /^https?:\/\//.test(v), "Use a path like /about or a full URL"), description: optStr(160), openInNewTab: bool, visible: bool, parentId: optStr(40) });
 export const announcementSchema = z.object({ message: str(5, 300), linkLabel: optStr(60), linkHref: optStr(300), tone: z.enum(["info", "success", "warning"]), notifyMembers: bool });
 export const seoSchema = z.object({
   seoTitle: optStr(70),

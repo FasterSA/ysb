@@ -11,7 +11,7 @@ export function AdminSideNav({ groups }: { groups: G[] }) {
         <div key={i} className={i ? "mt-4" : ""}>
           {g.title && <p className="mb-1 px-2 text-[10px] font-semibold tracking-wider text-ink-400 uppercase">{g.title}</p>}
           {g.items.map((it) => {
-            const active = it.href === "/" ? p === "/" : p === it.href || (p.startsWith(it.href + "/") && !(it.href === "/content" && /^\/content\/(navigation|stories|team|policies|announcements)/.test(p)));
+            const active = it.href === "/" ? p === "/" : p === it.href || (p.startsWith(it.href + "/") && !(it.href === "/content" && !p.startsWith("/content/pages/")));
             return (
               <Link key={it.href} href={it.href} aria-current={active ? "page" : undefined} className={cn("flex items-center rounded-md px-2 py-1.5 text-[13px]", active ? "bg-white/10 font-medium text-white" : "hover:bg-white/5 hover:text-white")}>
                 <span className="flex-1">{it.label}</span>

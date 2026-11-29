@@ -12,8 +12,13 @@ Everything visitors see on the public website is stored in the database and edit
 | Publish a news article | Website content → News & stories → **News & announcements** → **New news article** |
 | Schedule something for later | Open the page or article → Publishing → **Schedule** (Bangladesh time) |
 | Change menu links | Website content → Navigation. Choose a parent to put a link in a dropdown |
-| Change the header button, footer text, brand colour or font | Organisation → Settings → Header / Footer / Brand theme |
-| Upload or replace an image | Website content → Media library |
+| Change the header logo, layout, footer, newsletter or theme | Website Management → **Header & branding** / **Footer & newsletter** / **Design & themes** |
+| Add languages or manage translations | Website Management → **Languages & i18n** |
+| Manage page templates | Content & CMS → **Templates** |
+| Create staff accounts or configure approval rules | Administration → **Staff & approvals** |
+| Build no-code automations or configure integrations | Automation & Integrations → **Workflow builder** / **Integration hub** |
+| Monitor active sessions, security incidents or backups | Administration → **Security center** / **Backups & recovery** |
+| Upload or replace an image | Content & CMS → Media library |
 | Change a page's SEO title, description or share image | Open the page → **Page settings & SEO** |
 | Hide a page from Google | Open the page → Page settings & SEO → **Hide from search engines** |
 | Restore an older version | Open the page/article/policy → **Revision history** → Restore |

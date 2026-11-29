@@ -1,7 +1,7 @@
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
-import { settings } from "@ysb/core";
+import { settings, themes } from "@ysb/core";
 import { mediaUrl } from "@/lib/media";
 
 export const dynamic = "force-dynamic";
@@ -43,10 +43,11 @@ function themeCss(t: { brandColor: string; headingFont: string }) {
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const lang = (await cookies()).get("lang")?.value === "bn" ? "bn" : "en";
-  const css = themeCss(await settings.getSetting("theme"));
+  const lang = (await cookies()).get("lang")?.value || "en";
+  const [activeTheme, legacyTheme] = await Promise.all([themes.getActiveTheme("public"), settings.getSetting("theme")]);
+  const css = activeTheme ? themes.themeToCss(activeTheme) : themeCss(legacyTheme);
   return (
-    <html lang={lang}>
+    <html lang={lang} data-theme={activeTheme?.mode ?? "light"}>
       <body className="min-h-screen">
         {css && <style dangerouslySetInnerHTML={{ __html: css }} />}
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:shadow">

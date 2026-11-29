@@ -295,6 +295,7 @@ model Role {
   description String?
   isSystem    Boolean          @default(false) // system roles cannot be deleted
   isStaff     Boolean          @default(false) // staff roles may access the admin app
+  disabled    Boolean          @default(false)
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
   permissions RolePermission[]
@@ -1088,6 +1089,7 @@ model Page {
   scheduledAt    DateTime?     // when status is SCHEDULED
   reviewNote     String?       // last reviewer comment
   template       String?
+  visibility     Visibility    @default(PUBLIC)
   status         ContentStatus @default(DRAFT)
   isSystem       Boolean       @default(false) // system pages can't be deleted
   publishedAt    DateTime?
@@ -1098,18 +1100,20 @@ model Page {
 }
 
 model PageSection {
-  id        String        @id @default(cuid())
-  pageId    String
-  key       String        // stable handle, e.g. "hero"
-  type      String        // hero | richText | stats | featuredFounders | ... (whitelisted renderer types)
-  data      Json          // published content
-  draftData Json?         // unpublished edits (preview)
-  sortOrder Int           @default(0)
-  visible   Boolean       @default(true)
-  status    ContentStatus @default(PUBLISHED)
-  updatedAt DateTime      @updatedAt
-  createdAt DateTime      @default(now())
-  page      Page          @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  id          String        @id @default(cuid())
+  pageId      String
+  key         String        // stable handle, e.g. "hero"
+  type        String        // hero | richText | stats | featuredFounders | ... (whitelisted renderer types)
+  data        Json          // published content
+  draftData   Json?         // unpublished edits (preview)
+  styles      Json?         // published visual styles (padding, width, colors, responsive visibility)
+  draftStyles Json?         // unpublished style edits
+  sortOrder   Int           @default(0)
+  visible     Boolean       @default(true)
+  status      ContentStatus @default(PUBLISHED)
+  updatedAt   DateTime      @updatedAt
+  createdAt   DateTime      @default(now())
+  page        Page          @relation(fields: [pageId], references: [id], onDelete: Cascade)
 
   @@unique([pageId, key])
   @@index([pageId, sortOrder])
@@ -1123,18 +1127,19 @@ model NavigationMenu {
 }
 
 model NavigationItem {
-  id          String         @id @default(cuid())
-  menuId      String
-  parentId    String?        // one level of nesting: a top-level item with children renders as a dropdown
-  label       String
-  labelBn     String?
-  href        String
-  description String?
-  sortOrder   Int            @default(0)
-  visible     Boolean        @default(true)
-  menu        NavigationMenu @relation(fields: [menuId], references: [id], onDelete: Cascade)
-  parent      NavigationItem?  @relation("NavigationChildren", fields: [parentId], references: [id], onDelete: Cascade)
-  children    NavigationItem[] @relation("NavigationChildren")
+  id           String           @id @default(cuid())
+  menuId       String
+  parentId     String?          // one level of nesting: a top-level item with children renders as a dropdown
+  label        String
+  labelBn      String?
+  href         String
+  description  String?
+  openInNewTab Boolean          @default(false)
+  sortOrder    Int              @default(0)
+  visible      Boolean          @default(true)
+  menu         NavigationMenu   @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  parent       NavigationItem?  @relation("NavigationChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children     NavigationItem[] @relation("NavigationChildren")
 
   @@index([menuId, sortOrder])
   @@index([parentId])
@@ -1253,23 +1258,58 @@ model NewsArticle {
 }
 
 model MediaAsset {
-  id          String   @id @default(cuid())
-  key         String   @unique
-  fileName    String
-  mimeType    String
-  sizeBytes   Int
-  alt         String?
-  caption     String?
-  category    String   @default("General")
-  width       Int?
-  height      Int?
-  isPublic    Boolean  @default(true)
+  id           String         @id @default(cuid())
+  key          String         @unique
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  alt          String?
+  caption      String?
+  category     String         @default("General")
+  folderId     String?
+  folder       MediaFolder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  tags         String[]       @default([])
+  checksum     String?        // SHA-256 for duplicate detection
+  version      Int            @default(1)
+  width        Int?
+  height       Int?
+  isPublic     Boolean        @default(true)
   uploadedById String
-  uploadedBy  User     @relation(fields: [uploadedById], references: [id])
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @default(now()) @updatedAt
+  uploadedBy   User           @relation(fields: [uploadedById], references: [id])
+  versions     MediaVersion[]
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @default(now()) @updatedAt
 
   @@index([category])
+  @@index([folderId])
+  @@index([checksum])
+}
+
+model MediaFolder {
+  id        String        @id @default(cuid())
+  name      String
+  parentId  String?
+  parent    MediaFolder?  @relation("MediaFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children  MediaFolder[] @relation("MediaFolderTree")
+  assets    MediaAsset[]
+  createdAt DateTime      @default(now())
+
+  @@index([parentId])
+}
+
+model MediaVersion {
+  id          String     @id @default(cuid())
+  assetId     String
+  asset       MediaAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  version     Int
+  key         String
+  sizeBytes   Int
+  width       Int?
+  height      Int?
+  createdById String?
+  createdAt   DateTime   @default(now())
+
+  @@index([assetId, version])
 }
 
 model WebsiteSetting {
@@ -1481,12 +1521,79 @@ model ContentRevision {
 
 /// A section's content stored once and placed on any number of pages (section type "block").
 model ContentBlock {
-  id        String   @id @default(cuid())
-  name      String
-  type      String   // a whitelisted section type
-  data      Json
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String   @id @default(cuid())
+  name        String
+  category    String   @default("General")
+  description String?
+  type        String   // a whitelisted section type
+  data        Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+}
+
+/// Reusable page templates stored in the database (seeded from built-in starters + custom).
+model PageTemplate {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  category    String   @default("General")
+  description String?
+  sections    Json     // [{ type, data, styles? }]
+  isDefault   Boolean  @default(false)
+  isSystem    Boolean  @default(false)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+}
+
+/// Managed design-system themes (public website & member dashboard).
+model Theme {
+  id          String          @id @default(cuid())
+  slug        String          @unique
+  name        String
+  description String?
+  scope       String          @default("public") // "public" | "dashboard"
+  mode        String          @default("light")  // "light" | "dark"
+  tokens      Json            // validated color, typography, radius, container, spacing tokens
+  customCss   String?         // restricted, sanitized CSS (no @import / javascript: / expression)
+  isActive    Boolean         @default(false)
+  isDefault   Boolean         @default(false)
+  scheduledAt DateTime?
+  createdById String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  revisions   ThemeRevision[]
+
+  @@index([scope, isActive])
+  @@index([scheduledAt])
+}
+
+model ThemeRevision {
+  id          String   @id @default(cuid())
+  themeId     String
+  label       String
+  snapshot    Json
+  createdById String?
+  createdAt   DateTime @default(now())
+  theme       Theme    @relation(fields: [themeId], references: [id], onDelete: Cascade)
+
+  @@index([themeId, createdAt])
+}
+
+model NewsletterSubscriber {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String?
+  status         String    @default("SUBSCRIBED") // SUBSCRIBED | UNSUBSCRIBED
+  source         String    @default("footer")
+  createdAt      DateTime  @default(now())
+  unsubscribedAt DateTime?
+
+  @@index([status, createdAt])
 }
 
 model Faq {
@@ -1531,4 +1638,210 @@ model Partner {
   updatedAt   DateTime      @updatedAt
 
   @@index([status, sortOrder])
+}
+
+// ───────────────────────── Phase 2: Multilingual ─────────────────────────
+
+model Language {
+  code         String        @id // e.g. "en", "bn", "ar", "hi"
+  name         String        // English name
+  nativeName   String        // Native display name
+  direction    String        @default("ltr") // ltr | rtl
+  enabled      Boolean       @default(true)
+  isDefault    Boolean       @default(false)
+  sortOrder    Int           @default(0)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  translations Translation[]
+}
+
+model Translation {
+  id           String   @id @default(cuid())
+  languageCode String
+  language     Language @relation(fields: [languageCode], references: [code], onDelete: Cascade)
+  namespace    String   // ui | page | nav | seo | notification
+  entityId     String   @default("global")
+  field        String
+  value        String
+  status       String   @default("COMPLETED") // DRAFT | IN_PROGRESS | REVIEW | COMPLETED
+  isMachine    Boolean  @default(false)
+  updatedById  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([languageCode, namespace, entityId, field])
+  @@index([languageCode, namespace])
+}
+
+// ───────────────────────── Phase 3: Configurable Approval Rules ─────────────────────────
+
+model ApprovalRule {
+  id                    String   @id @default(cuid())
+  entityType            String   @unique // page | news | story | partner | testimonial | business | campus | event | award
+  requireApproval       Boolean  @default(true)
+  stages                Int      @default(1)
+  reviewerRoleKeys      String[] @default(["reviewer", "content_manager", "website_admin", "super_admin"])
+  directPublishRoleKeys String[] @default(["content_manager", "website_admin", "super_admin"])
+  updatedById           String?
+  updatedAt             DateTime @updatedAt
+}
+
+// ───────────────────────── Phase 5: Dashboard, Notifications & Workflows ─────────────────────────
+
+model DashboardLayout {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  widgets   Json     // [{ id, type, size, visible }]
+  updatedAt DateTime @updatedAt
+}
+
+model NotificationTemplate {
+  id        String   @id @default(cuid())
+  key       String   @unique // e.g. "registration_welcome", "event_reminder"
+  name      String
+  channel   String   @default("IN_APP") // IN_APP | EMAIL | SMS | PUSH
+  subject   String
+  body      String
+  variables String[] @default([])
+  active    Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}
+
+model NotificationCampaign {
+  id          String    @id @default(cuid())
+  title       String
+  channel     String    @default("IN_APP") // IN_APP | EMAIL | SMS | PUSH
+  audience    String    @default("all")
+  templateKey String?
+  body        String
+  status      String    @default("DRAFT") // DRAFT | SCHEDULED | SENT | FAILED
+  scheduledAt DateTime?
+  sentAt      DateTime?
+  sentCount   Int       @default(0)
+  failedCount Int       @default(0)
+  createdById String?
+  createdAt   DateTime  @default(now())
+}
+
+model Workflow {
+  id          String        @id @default(cuid())
+  name        String
+  description String?
+  trigger     String        // user.registered | content.submitted | event.registered | ...
+  conditions  Json          // [{ field, op, value }]
+  actions     Json          // [{ type, params }]
+  enabled     Boolean       @default(false)
+  status      String        @default("DRAFT") // DRAFT | PUBLISHED
+  version     Int           @default(1)
+  createdById String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  runs        WorkflowRun[]
+
+  @@index([trigger, enabled])
+}
+
+model WorkflowRun {
+  id           String   @id @default(cuid())
+  workflowId   String
+  workflow     Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  triggerEvent String
+  context      Json
+  status       String   // SUCCESS | FAILED | SIMULATED
+  log          Json
+  error        String?
+  createdAt    DateTime @default(now())
+
+  @@index([workflowId, createdAt])
+}
+
+// ───────────────────────── Phase 6: Integrations, Webhooks, API Keys & Security ─────────────────────────
+
+model Integration {
+  id               String    @id @default(cuid())
+  key              String    @unique // smtp | resend | s3_r2 | google_oauth | bkash | ...
+  category         String    // auth | analytics | maps | payments | email | sms | storage | ai | meetings | security
+  name             String
+  enabled          Boolean   @default(false)
+  status           String    @default("NOT_CONFIGURED") // NOT_CONFIGURED | CONFIGURED | ERROR
+  config           Json      // non-secret configuration fields
+  encryptedSecrets String?   // AES-256-GCM encrypted JSON of API keys/tokens (never returned raw)
+  lastCheckedAt    DateTime?
+  lastError        String?
+  updatedById      String?
+  updatedAt        DateTime  @updatedAt
+}
+
+model WebhookEndpoint {
+  id              String            @id @default(cuid())
+  name            String
+  url             String
+  events          String[]          @default([])
+  encryptedSecret String
+  enabled         Boolean           @default(true)
+  createdById     String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  deliveries      WebhookDelivery[]
+}
+
+model WebhookDelivery {
+  id           String          @id @default(cuid())
+  endpointId   String
+  endpoint     WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  event        String
+  statusCode   Int?
+  success      Boolean         @default(false)
+  responseBody String?
+  attempts     Int             @default(1)
+  createdAt    DateTime        @default(now())
+
+  @@index([endpointId, createdAt])
+}
+
+model ApiKey {
+  id          String    @id @default(cuid())
+  name        String
+  keyPrefix   String
+  keyHash     String    @unique
+  scopes      String[]  @default([])
+  active      Boolean   @default(true)
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+}
+
+model SecurityIncident {
+  id           String    @id @default(cuid())
+  title        String
+  severity     String    @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  status       String    @default("OPEN")   // OPEN | INVESTIGATING | RESOLVED
+  details      String
+  reportedById String?
+  resolvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([status, severity])
+}
+
+// ───────────────────────── Phase 7: Backup & Disaster Recovery ─────────────────────────
+
+model BackupRecord {
+  id          String    @id @default(cuid())
+  kind        String    @default("DATABASE") // DATABASE | FILES | FULL
+  status      String    @default("RUNNING")  // RUNNING | VERIFIED | FAILED
+  storageMode String    @default("local")    // local | s3
+  storageKey  String?
+  sizeBytes   Int       @default(0)
+  checksum    String?   // SHA-256 of encrypted payload
+  encrypted   Boolean   @default(true)
+  tableCounts Json?
+  notes       String?
+  createdById String?
+  verifiedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([createdAt])
 }

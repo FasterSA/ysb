@@ -54,7 +54,7 @@ async function user(email: string, name: string, opts: { roles?: string[]; distr
         create: {
           slug: (await prisma.profile.findUnique({ where: { slug: pSlug } })) ? `${pSlug}-${Date.now().toString(36)}` : pSlug,
           fullName: name,
-          districtId: d?.id,
+          ...(d ? { district: { connect: { id: d.id } } } : {}),
           divisionId: d?.divisionId,
           visibility: "PUBLIC",
           primaryRole: opts.primaryRole ?? opts.roles?.[0] ?? "founder",

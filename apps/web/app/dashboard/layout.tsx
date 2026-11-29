@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@ysb/db";
-import { env, settings } from "@ysb/core";
+import { env, settings, themes } from "@ysb/core";
 import { Avatar, Logo } from "@ysb/ui";
 import { activeRole, NAV, ROLE_TITLES } from "@/lib/dash";
 import { requireActor } from "@/lib/session";
@@ -12,18 +12,21 @@ export const metadata = { title: "Dashboard", robots: { index: false } };
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const actor = await requireActor("/dashboard");
-  const [{ role, roles }, org, unread, incoming, requests, me] = await Promise.all([
+  const [{ role, roles }, org, unread, incoming, requests, me, dashTheme] = await Promise.all([
     activeRole(actor),
     settings.getSetting("organisation"),
     prisma.notification.count({ where: { userId: actor.id, readAt: null } }),
     prisma.connection.count({ where: { addresseeId: actor.id, status: "PENDING" } }),
     prisma.mentorshipRequest.count({ where: { status: "PENDING", mentor: { userId: actor.id } } }),
     prisma.profile.findUnique({ where: { userId: actor.id }, select: { photoKey: true, slug: true } }),
+    themes.getActiveTheme("dashboard"),
   ]);
+  const dashCss = dashTheme ? themes.themeToCss(dashTheme) : "";
   const badges = { notif: unread, incoming, requests };
   const groups = NAV[role].map((g) => ({ ...g, items: g.items.map((i) => ({ ...i, count: i.badge ? badges[i.badge] : 0 })) }));
   return (
     <div className="flex min-h-screen">
+      {dashCss && <style dangerouslySetInnerHTML={{ __html: dashCss }} />}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-ink-200 bg-white lg:flex">
         <div className="flex h-16 items-center border-b border-ink-100 px-4">
           <Link href="/">

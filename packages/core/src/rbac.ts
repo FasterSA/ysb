@@ -24,13 +24,14 @@ export async function loadActor(userId: string): Promise<Actor | null> {
   });
   if (!user || user.deletedAt || user.status === "SUSPENDED" || user.status === "DEACTIVATED") return null;
   const permissions = new Set<string>();
-  for (const ur of user.roles) for (const rp of ur.role.permissions) permissions.add(rp.permission.key);
+  const activeRoles = user.roles.filter((ur) => !ur.role.disabled);
+  for (const ur of activeRoles) for (const rp of ur.role.permissions) permissions.add(rp.permission.key);
   return {
     id: user.id,
     email: user.email,
     name: user.profile?.fullName ?? user.email,
     isMinor: user.profile?.isMinor ?? false,
-    roles: user.roles.map((ur) => ({
+    roles: activeRoles.map((ur) => ({
       key: ur.role.key,
       name: ur.role.name,
       staff: ur.role.isStaff,
@@ -39,7 +40,7 @@ export async function loadActor(userId: string): Promise<Actor | null> {
       clubId: ur.clubId,
     })),
     permissions,
-    isStaff: user.roles.some((r) => r.role.isStaff),
+    isStaff: activeRoles.some((r) => r.role.isStaff),
   };
 }
 

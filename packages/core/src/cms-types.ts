@@ -222,10 +222,133 @@ export const SECTION_TYPES: SectionTypeDef[] = [
   },
   { type: "gallery", label: "Media gallery", description: "A photo grid from the Media library, filtered by category.", fields: [...heading, { name: "category", label: "Media category", type: "text", help: "e.g. Events. Leave empty for all photos." }, limit] },
   { type: "testimonials", label: "Testimonials", description: "Published testimonials from the Testimonials module (only people who consented).", fields: [...heading, limit] },
+  {
+    type: "columns",
+    label: "Multi-column layout",
+    description: "2 or 3 responsive columns with headings, rich text and optional links.",
+    fields: [
+      ...heading,
+      { name: "columns", label: "Column count", type: "select", options: [{ value: "2", label: "2 columns" }, { value: "3", label: "3 columns" }] },
+      {
+        name: "items",
+        label: "Columns",
+        type: "list",
+        itemLabel: "Column",
+        fields: [
+          { name: "badge", label: "Badge / eyebrow", type: "text" },
+          { name: "title", label: "Heading", type: "text" },
+          { name: "body", label: "Body", type: "textarea" },
+          { name: "linkLabel", label: "Link label", type: "text" },
+          { name: "href", label: "Link", type: "text" },
+        ],
+      },
+    ],
+  },
+  {
+    type: "cards",
+    label: "Feature cards",
+    description: "Responsive grid of cards with optional images, badges and links.",
+    fields: [
+      ...heading,
+      { name: "columns", label: "Cards per row", type: "select", options: [{ value: "3", label: "3 per row" }, { value: "2", label: "2 per row" }, { value: "4", label: "4 per row" }] },
+      {
+        name: "items",
+        label: "Cards",
+        type: "list",
+        itemLabel: "Card",
+        fields: [
+          { name: "imageKey", label: "Image", type: "image" },
+          { name: "badge", label: "Badge", type: "text" },
+          { name: "title", label: "Title", type: "text" },
+          { name: "body", label: "Description", type: "textarea" },
+          { name: "linkLabel", label: "Link label", type: "text" },
+          { name: "href", label: "Link", type: "text" },
+        ],
+      },
+    ],
+  },
+  {
+    type: "buttonRow",
+    label: "Buttons",
+    description: "Standalone row of call-to-action buttons.",
+    fields: [
+      { name: "title", label: "Optional heading", type: "text" },
+      { name: "align", label: "Alignment", type: "select", options: [{ value: "left", label: "Left" }, { value: "center", label: "Center" }, { value: "right", label: "Right" }] },
+      {
+        name: "items",
+        label: "Buttons",
+        type: "list",
+        itemLabel: "Button",
+        fields: [
+          { name: "label", label: "Label", type: "text" },
+          { name: "href", label: "Link", type: "text" },
+          { name: "variant", label: "Style", type: "select", options: [{ value: "primary", label: "Primary" }, { value: "outline", label: "Outline" }, { value: "navy", label: "Dark" }] },
+        ],
+      },
+    ],
+  },
+  {
+    type: "newsletter",
+    label: "Newsletter signup",
+    description: "Inline email subscription banner backed by the newsletter subscriber list.",
+    fields: [
+      ...heading,
+      { name: "buttonLabel", label: "Button label", type: "text" },
+      { name: "placeholder", label: "Email placeholder", type: "text" },
+    ],
+  },
+  {
+    type: "contactForm",
+    label: "Contact form",
+    description: "Embedded inquiry form that routes submissions to the Admin Inquiries queue.",
+    fields: [
+      ...heading,
+      { name: "defaultType", label: "Default inquiry category", type: "select", options: [{ value: "GENERAL", label: "General" }, { value: "PARTNERSHIP", label: "Partnership" }, { value: "CAMPUS_CLUB", label: "Campus club" }, { value: "MEDIA", label: "Media" }] },
+    ],
+  },
+  {
+    type: "spacer",
+    label: "Divider / spacer",
+    description: "Visual breathing room or a horizontal divider line between sections.",
+    fields: [
+      { name: "size", label: "Height", type: "select", options: [{ value: "sm", label: "Small" }, { value: "md", label: "Medium" }, { value: "lg", label: "Large" }] },
+      { name: "divider", label: "Show horizontal divider line", type: "boolean" },
+    ],
+  },
   { type: "block", label: "Reusable block", description: "Shows a reusable block. Edit it once under Content → Reusable blocks and it updates everywhere.", fields: [{ name: "blockId", label: "Block", type: "block", required: true }] },
 ];
 
 export const SECTION_TYPE_MAP = Object.fromEntries(SECTION_TYPES.map((s) => [s.type, s]));
+
+/** Structured, safe per-section visual style tokens (no raw CSS or script execution). */
+export type SectionStyles = {
+  surface?: "auto" | "paper" | "mist" | "forest" | "brand";
+  bgColor?: string;
+  textColor?: string;
+  paddingY?: "default" | "none" | "sm" | "lg";
+  maxWidth?: "default" | "narrow" | "wide" | "full";
+  textAlign?: "left" | "center" | "right";
+  borderRadius?: "none" | "sm" | "md" | "lg";
+  hideMobile?: boolean;
+  hideDesktop?: boolean;
+};
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+export function cleanSectionStyles(raw: unknown): SectionStyles {
+  if (!raw || typeof raw !== "object") return {};
+  const r = raw as Record<string, unknown>;
+  const out: SectionStyles = {};
+  if (["auto", "paper", "mist", "forest", "brand"].includes(String(r.surface))) out.surface = r.surface as SectionStyles["surface"];
+  if (typeof r.bgColor === "string" && HEX_COLOR.test(r.bgColor.trim())) out.bgColor = r.bgColor.trim().toLowerCase();
+  if (typeof r.textColor === "string" && HEX_COLOR.test(r.textColor.trim())) out.textColor = r.textColor.trim().toLowerCase();
+  if (["default", "none", "sm", "lg"].includes(String(r.paddingY))) out.paddingY = r.paddingY as SectionStyles["paddingY"];
+  if (["default", "narrow", "wide", "full"].includes(String(r.maxWidth))) out.maxWidth = r.maxWidth as SectionStyles["maxWidth"];
+  if (["left", "center", "right"].includes(String(r.textAlign))) out.textAlign = r.textAlign as SectionStyles["textAlign"];
+  if (["none", "sm", "md", "lg"].includes(String(r.borderRadius))) out.borderRadius = r.borderRadius as SectionStyles["borderRadius"];
+  if (r.hideMobile === true || r.hideMobile === "on" || r.hideMobile === "true") out.hideMobile = true;
+  if (r.hideDesktop === true || r.hideDesktop === "on" || r.hideDesktop === "true") out.hideDesktop = true;
+  return out;
+}
 
 /** Normalise submitted section data against its field spec (drops unknown keys). */
 export function cleanSectionData(type: string, raw: Record<string, unknown>): Record<string, unknown> {
@@ -302,6 +425,48 @@ export const PAGE_TEMPLATES: Record<string, { label: string; description: string
       { type: "testimonials", data: { title: "In their words", limit: 3 } },
       { type: "partners", data: { title: "With support from", source: "module" } },
       { type: "cta", data: { title: "Be part of it", primaryLabel: "Join YSB", primaryHref: "/register" } },
+    ],
+  },
+  about: {
+    label: "About page",
+    description: "Header, mission & vision, principles, team listing and call to action.",
+    sections: [
+      { type: "pageHeader", data: { eyebrow: "About" } },
+      { type: "missionVision", data: { mission: "Our mission statement.", vision: "Our vision statement." } },
+      { type: "list", data: { title: "Our principles", items: [{ text: "Transparent and community-led" }] } },
+      { type: "team", data: { title: "Leadership", group: "TEAM" } },
+      { type: "cta", data: { title: "Get involved", primaryLabel: "Join YSB", primaryHref: "/register" } },
+    ],
+  },
+  event: {
+    label: "Event landing page",
+    description: "Hero, event highlights, schedule steps, FAQs and newsletter signup.",
+    sections: [
+      { type: "hero", data: { eyebrow: "Flagship event", visual: "none", primaryLabel: "Register now", primaryHref: "/events" } },
+      { type: "cards", data: { title: "What to expect", columns: "3", items: [{ title: "Keynotes", body: "Hear from founders and operators." }, { title: "Pitch stage", body: "Watch young founders pitch live." }, { title: "Networking", body: "Meet mentors, investors and peers." }] } },
+      { type: "steps", data: { title: "Event schedule", items: [{ title: "Registration", body: "Check in with your QR ticket." }, { title: "Main sessions", body: "Talks, workshops and panels." }, { title: "Closing", body: "Awards and networking." }] } },
+      { type: "faq", data: { title: "Event FAQs", source: "manual", items: [] } },
+      { type: "newsletter", data: { title: "Get event updates", body: "Be the first to know when seats open.", buttonLabel: "Subscribe" } },
+    ],
+  },
+  award: {
+    label: "Award landing page",
+    description: "Hero, eligibility columns, judging steps, testimonials and nomination CTA.",
+    sections: [
+      { type: "hero", data: { eyebrow: "National Awards", visual: "none", primaryLabel: "Nominate a venture", primaryHref: "/awards/nominate" } },
+      { type: "columns", data: { title: "Who can apply", columns: "2", items: [{ title: "Eligibility", body: "Youth-led ventures operating in Bangladesh." }, { title: "Judging", body: "Independent jury with conflict-of-interest checks." }] } },
+      { type: "steps", data: { title: "Award timeline", items: [{ title: "Nominations", body: "Submit your venture." }, { title: "Verification", body: "Eligibility check." }, { title: "Jury review", body: "Independent scoring." }] } },
+      { type: "testimonials", data: { title: "Past finalists", limit: 3 } },
+      { type: "cta", data: { title: "Ready to nominate?", primaryLabel: "Start nomination", primaryHref: "/awards/nominate" } },
+    ],
+  },
+  contact: {
+    label: "Contact page",
+    description: "Page header, embedded contact form and FAQs.",
+    sections: [
+      { type: "pageHeader", data: { eyebrow: "Contact", body: "Reach out to the Youth Startup Bangladesh team." } },
+      { type: "contactForm", data: { title: "Send us a message", defaultType: "GENERAL" } },
+      { type: "faq", data: { title: "Common questions", source: "module" } },
     ],
   },
 };

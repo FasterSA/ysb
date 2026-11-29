@@ -221,10 +221,19 @@ export async function setMemberStatus(actor: Actor, id: string, status: UserStat
 
 export async function setMemberRoles(actor: Actor, userId: string, roleKeys: string[]) {
   assertCan(actor, "roles.manage");
-  const roles = await prisma.role.findMany({ where: { key: { in: roleKeys } } });
-  const current = await prisma.userRole.findMany({ where: { userId }, include: { role: true } });
   const isSuper = actor.roles.some((r) => r.key === "super_admin");
-  if (!isSuper && (roleKeys.includes("super_admin") || current.some((c) => c.role.key === "super_admin"))) throw new AppError("Only a Super Admin can grant or remove Super Admin");
+  // Prevent unauthorized self-promotion: non-Super Admins cannot modify their own roles.
+  if (userId === actor.id && !isSuper) throw new AppError("You can't modify your own roles", 403);
+  const roles = await prisma.role.findMany({ where: { key: { in: roleKeys } }, include: { permissions: { include: { permission: true } } } });
+  const current = await prisma.userRole.findMany({ where: { userId }, include: { role: true } });
+  if (!isSuper && (roleKeys.includes("super_admin") || current.some((c) => c.role.key === "super_admin"))) throw new AppError("Only a Super Admin can grant or remove Super Admin", 403);
+  if (!isSuper) {
+    for (const r of roles) {
+      for (const rp of r.permissions) {
+        if (!actor.permissions.has(rp.permission.key)) throw new AppError(`Cannot assign role “${r.name}” because it grants permission “${rp.permission.key}” that you do not hold`, 403);
+      }
+    }
+  }
   if (userId === actor.id && current.some((c) => c.role.key === "super_admin") && !roleKeys.includes("super_admin")) throw new AppError("You can't remove your own Super Admin role");
   // Only unscoped roles are edited here; scoped roles (club/region) are managed in Campus.
   const unscoped = current.filter((c) => !c.clubId && !c.districtId && !c.divisionId);
@@ -246,7 +255,13 @@ export async function listRoles(actor: Actor) {
 
 export async function saveRole(actor: Actor, id: string | null, input: { key?: string; name: string; description?: string; isStaff?: boolean; permissions: string[] }) {
   assertCan(actor, "roles.manage");
+  const isSuper = actor.roles.some((r) => r.key === "super_admin");
   const perms = input.permissions.filter((p): p is PermissionKey => p in PERMISSIONS);
+  // Privilege-escalation guard (Audit B1): non-Super Admins may only grant permissions they hold.
+  if (!isSuper) {
+    const disallowed = perms.filter((p) => !actor.permissions.has(p));
+    if (disallowed.length) throw new AppError(`You cannot grant permissions you do not hold: ${disallowed.join(", ")}`, 403);
+  }
   const permRows = await prisma.permission.findMany({ where: { key: { in: perms } } });
   if (id) {
     const role = await prisma.role.findUniqueOrThrow({ where: { id } });
@@ -264,6 +279,77 @@ export async function saveRole(actor: Actor, id: string | null, input: { key?: s
   if (await prisma.role.findUnique({ where: { key } })) throw new ValidationError({ name: "A role with this name already exists" });
   const role = await prisma.role.create({ data: { key, name: input.name.slice(0, 80), description: input.description?.slice(0, 300), isStaff: input.isStaff ?? true, permissions: { create: permRows.map((p) => ({ permissionId: p.id })) } } });
   await audit({ actor, action: "roles.create", summary: `Created custom role ${role.name}`, targetType: "role", targetId: role.id, meta: { permissions: perms } });
+}
+
+export async function duplicateRole(actor: Actor, id: string) {
+  assertCan(actor, "roles.manage");
+  const src = await prisma.role.findUniqueOrThrow({ where: { id }, include: { permissions: { include: { permission: true } } } });
+  const key = `${src.key}_copy_${Date.now().toString(36)}`.slice(0, 40);
+  const perms = src.permissions.map((p) => p.permission.key);
+  await saveRole(actor, null, { key, name: `${src.name} (copy)`, description: src.description ?? undefined, isStaff: src.isStaff, permissions: perms });
+}
+
+export async function setRoleDisabled(actor: Actor, id: string, disabled: boolean) {
+  assertCan(actor, "roles.manage");
+  const role = await prisma.role.findUniqueOrThrow({ where: { id } });
+  if (role.key === "super_admin") throw new AppError("The Super Admin role cannot be disabled");
+  await prisma.role.update({ where: { id }, data: { disabled } });
+  if (disabled) await prisma.session.deleteMany({ where: { app: "ADMIN", user: { roles: { some: { roleId: id } } } } });
+  await audit({ actor, action: "roles.toggle", summary: `${disabled ? "Disabled" : "Enabled"} role ${role.name}`, targetType: "role", targetId: id });
+}
+
+export async function listStaffAccounts(actor: Actor) {
+  assertCan(actor, "members.view");
+  return prisma.user.findMany({
+    where: { deletedAt: null, roles: { some: { role: { isStaff: true } } } },
+    orderBy: { createdAt: "desc" },
+    include: {
+      profile: { select: { fullName: true } },
+      roles: { include: { role: { select: { id: true, key: true, name: true, isStaff: true, disabled: true } } } },
+      _count: { select: { sessions: true } },
+    },
+  });
+}
+
+export async function createStaffAccount(actor: Actor, input: { email: string; fullName: string; roleKey: string }) {
+  assertCan(actor, "roles.manage");
+  const email = String(input.email ?? "").trim().toLowerCase();
+  const fullName = String(input.fullName ?? "").trim().slice(0, 120);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ValidationError({ email: "Enter a valid email address" });
+  if (fullName.length < 2) throw new ValidationError({ fullName: "Enter the staff member's full name" });
+  if (await prisma.user.findUnique({ where: { email } })) throw new ValidationError({ email: "An account with this email already exists" });
+  const role = await prisma.role.findUnique({ where: { key: input.roleKey }, include: { permissions: { include: { permission: true } } } });
+  if (!role || !role.isStaff) throw new ValidationError({ roleKey: "Choose a staff role" });
+  const isSuper = actor.roles.some((r) => r.key === "super_admin");
+  if (!isSuper && role.key === "super_admin") throw new AppError("Only a Super Admin can create another Super Admin", 403);
+  if (!isSuper) {
+    for (const rp of role.permissions) if (!actor.permissions.has(rp.permission.key)) throw new AppError(`Cannot grant role “${role.name}”`, 403);
+  }
+  const { hashPassword } = await import("../auth");
+  const { randomToken } = await import("../crypto");
+  const { slugify, uniqueSlug } = await import("../util");
+  const tempPassword = `YSB-${randomToken(9)}`;
+  const user = await prisma.user.create({
+    data: {
+      email,
+      passwordHash: await hashPassword(tempPassword),
+      status: "ACTIVE",
+      emailVerifiedAt: new Date(),
+      profile: {
+        create: {
+          slug: await uniqueSlug(slugify(fullName), (s) => prisma.profile.findUnique({ where: { slug: s } }).then(Boolean)),
+          fullName,
+          visibility: "PRIVATE",
+          showInDirectory: false,
+          primaryRole: "staff",
+        },
+      },
+      notificationPref: { create: {} },
+      roles: { create: { roleId: role.id, grantedById: actor.id } },
+    },
+  });
+  await audit({ actor, action: "staff.create", summary: `Created staff account ${email} with role ${role.name}`, targetType: "user", targetId: user.id });
+  return { userId: user.id, email, tempPassword, roleName: role.name };
 }
 
 export async function deleteRole(actor: Actor, id: string) {

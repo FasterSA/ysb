@@ -1,7 +1,7 @@
 import { prisma, Prisma, type ContentStatus, type TeamGroup } from "@ysb/db";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { audit } from "../audit";
-import { cleanSectionData, SECTION_TYPE_MAP } from "../cms-types";
+import { BLOCKABLE_TYPES, cleanSectionData, cleanSectionStyles, SECTION_TYPE_MAP } from "../cms-types";
 import { env } from "../env";
 import { AppError, NotFoundError, ValidationError } from "../errors";
 import { notify } from "../notify";
@@ -21,16 +21,25 @@ export async function getPublishedPage(slug: string) {
   const page = await prisma.page.findFirst({
     where: { slug, ...LIVE },
     omit: { reviewNote: true },
-    include: { sections: { where: { visible: true, status: "PUBLISHED" }, orderBy: { sortOrder: "asc" }, omit: { draftData: true } } },
+    include: { sections: { where: { visible: true, status: "PUBLISHED" }, orderBy: { sortOrder: "asc" }, omit: { draftData: true, draftStyles: true } } },
   });
   return page;
 }
 
-/** Draft preview: sections use draftData when present. Requires a signed preview token. */
+/** Draft preview: sections use draftData and draftStyles when present. Requires a signed preview token. */
 export async function getPreviewPage(slug: string) {
   const page = await prisma.page.findFirst({ where: { slug, deletedAt: null }, include: { sections: { orderBy: { sortOrder: "asc" } } } });
   if (!page) return null;
-  return { ...page, sections: page.sections.filter((s) => s.visible).map((s) => ({ ...s, data: (s.draftData ?? s.data) as Prisma.JsonValue })) };
+  return {
+    ...page,
+    sections: page.sections
+      .filter((s) => s.visible)
+      .map((s) => ({
+        ...s,
+        data: (s.draftData ?? s.data) as Prisma.JsonValue,
+        styles: (s.draftStyles ?? s.styles) as Prisma.JsonValue,
+      })),
+  };
 }
 
 export function signPreview(slug: string, ttlSec = 1800) {
@@ -147,11 +156,15 @@ export async function addSection(actor: Actor, pageId: string, type: string) {
 }
 
 /** Save edits as a draft. Use publishSection to make them live. */
-export async function saveSectionDraft(actor: Actor, sectionId: string, raw: Record<string, unknown>) {
+export async function saveSectionDraft(actor: Actor, sectionId: string, raw: Record<string, unknown>, rawStyles?: Record<string, unknown>) {
   assertCan(actor, "content.edit");
   const s = await prisma.pageSection.findUniqueOrThrow({ where: { id: sectionId } });
   const data = cleanSectionData(s.type, raw) as Prisma.InputJsonValue;
-  await prisma.pageSection.update({ where: { id: sectionId }, data: { draftData: data } });
+  const styles = rawStyles !== undefined ? (cleanSectionStyles(rawStyles) as Prisma.InputJsonValue) : undefined;
+  await prisma.pageSection.update({
+    where: { id: sectionId },
+    data: { draftData: data, ...(styles !== undefined ? { draftStyles: styles } : {}) },
+  });
   await cms.markEdited("page", s.pageId);
   await audit({ actor, action: "content.section_draft", summary: `Saved draft of section “${s.key}”`, targetType: "section", targetId: sectionId });
 }
@@ -162,19 +175,70 @@ export async function publishSection(actor: Actor, sectionId: string) {
   if (s.page.status !== "APPROVED" && (await cms.needsApproval(actor))) throw new AppError("This page needs a reviewer's approval before changes go live. Submit it for review.", 403);
   await prisma.pageSection.update({
     where: { id: sectionId },
-    data: { data: (s.draftData ?? s.data) as Prisma.InputJsonValue, draftData: Prisma.DbNull, status: "PUBLISHED" },
+    data: {
+      data: (s.draftData ?? s.data) as Prisma.InputJsonValue,
+      draftData: Prisma.DbNull,
+      ...(s.draftStyles !== null ? { styles: s.draftStyles as Prisma.InputJsonValue, draftStyles: Prisma.DbNull } : {}),
+      status: "PUBLISHED",
+    },
   });
   // A live page with no other pending section edits has nothing left to publish.
-  const pending = await prisma.pageSection.count({ where: { pageId: s.pageId, OR: [{ draftData: { not: Prisma.DbNull } }, { status: { not: "PUBLISHED" } }] } });
+  const pending = await prisma.pageSection.count({
+    where: { pageId: s.pageId, OR: [{ draftData: { not: Prisma.DbNull } }, { draftStyles: { not: Prisma.DbNull } }, { status: { not: "PUBLISHED" } }] },
+  });
   if (!pending && cms.isLive(s.page) && s.page.status !== "PUBLISHED") await prisma.page.update({ where: { id: s.pageId }, data: { status: "PUBLISHED", scheduledAt: null } });
   await audit({ actor, action: "content.section_publish", summary: `Published section “${s.key}”`, targetType: "section", targetId: sectionId });
 }
 
 export async function discardSectionDraft(actor: Actor, sectionId: string) {
   assertCan(actor, "content.edit");
-  const s = await prisma.pageSection.update({ where: { id: sectionId }, data: { draftData: Prisma.DbNull }, include: { page: true } });
-  const pending = await prisma.pageSection.count({ where: { pageId: s.pageId, OR: [{ draftData: { not: Prisma.DbNull } }, { status: { not: "PUBLISHED" } }] } });
+  const s = await prisma.pageSection.update({ where: { id: sectionId }, data: { draftData: Prisma.DbNull, draftStyles: Prisma.DbNull }, include: { page: true } });
+  const pending = await prisma.pageSection.count({
+    where: { pageId: s.pageId, OR: [{ draftData: { not: Prisma.DbNull } }, { draftStyles: { not: Prisma.DbNull } }, { status: { not: "PUBLISHED" } }] },
+  });
   if (!pending && cms.isLive(s.page) && s.page.status === "DRAFT") await prisma.page.update({ where: { id: s.pageId }, data: { status: "PUBLISHED" } });
+}
+
+export async function reorderSections(actor: Actor, pageId: string, orderedIds: string[]) {
+  await cms.assertCanChangeLive(actor, "page", pageId);
+  const existing = await prisma.pageSection.findMany({ where: { pageId }, select: { id: true } });
+  const valid = new Set(existing.map((x) => x.id));
+  const cleanIds = orderedIds.filter((id) => valid.has(id));
+  for (const x of existing) if (!cleanIds.includes(x.id)) cleanIds.push(x.id);
+  await prisma.$transaction(cleanIds.map((id, idx) => prisma.pageSection.update({ where: { id }, data: { sortOrder: idx } })));
+  await audit({ actor, action: "content.section_reorder", summary: `Reordered ${cleanIds.length} sections`, targetType: "page", targetId: pageId });
+}
+
+export async function duplicateSection(actor: Actor, sectionId: string) {
+  assertCan(actor, "content.edit");
+  const src = await prisma.pageSection.findUniqueOrThrow({ where: { id: sectionId } });
+  const max = await prisma.pageSection.aggregate({ where: { pageId: src.pageId }, _max: { sortOrder: true } });
+  const d = (src.draftData ?? src.data) as Prisma.InputJsonValue;
+  const st = (src.draftStyles ?? src.styles) as Prisma.InputJsonValue | null;
+  const copy = await prisma.pageSection.create({
+    data: {
+      pageId: src.pageId,
+      key: `${src.type}-${Date.now().toString(36)}`,
+      type: src.type,
+      data: d,
+      draftData: d,
+      ...(st ? { styles: st, draftStyles: st } : {}),
+      status: "DRAFT",
+      visible: src.visible,
+      sortOrder: (max._max.sortOrder ?? 0) + 1,
+    },
+  });
+  await cms.markEdited("page", src.pageId);
+  await audit({ actor, action: "content.section_duplicate", summary: `Duplicated section “${src.key}”`, targetType: "page", targetId: src.pageId });
+  return copy;
+}
+
+export async function saveSectionAsBlock(actor: Actor, sectionId: string, name: string, category = "General") {
+  assertCan(actor, "content.publish");
+  const s = await prisma.pageSection.findUniqueOrThrow({ where: { id: sectionId } });
+  if (!BLOCKABLE_TYPES.includes(s.type)) throw new AppError("This section type cannot be saved as a reusable block", 400);
+  const block = await cms.saveBlock(actor, null, { name, category, type: s.type, data: (s.draftData ?? s.data) as Record<string, unknown> });
+  return block;
 }
 
 export async function setSectionVisibility(actor: Actor, sectionId: string, visible: boolean) {
@@ -199,6 +263,8 @@ export async function moveSection(actor: Actor, sectionId: string, dir: "up" | "
 export async function deleteSection(actor: Actor, sectionId: string) {
   const cur = await prisma.pageSection.findUniqueOrThrow({ where: { id: sectionId } });
   await cms.assertCanChangeLive(actor, "page", cur.pageId);
+  // Snapshot before deletion so a deleted section can be restored from revision history.
+  await cms.recordRevision("page", cur.pageId, `Before deleting ${cur.key}`, actor);
   const s = await prisma.pageSection.delete({ where: { id: sectionId } });
   await audit({ actor, action: "content.section_delete", summary: `Deleted section “${s.key}”`, targetType: "page", targetId: s.pageId });
 }

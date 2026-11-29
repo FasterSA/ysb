@@ -21,7 +21,7 @@ export default async function Navigation() {
           const parentOptions = [{ value: "", label: "Top level" }, ...top.map((t) => ({ value: t.id, label: `Under “${t.label}”` }))];
           const row = (it: Item, nested: boolean) => (
             <li key={it.id} className={`flex flex-wrap items-end gap-2 px-5 py-2 ${nested ? "bg-ink-50/60 pl-10" : ""}`}>
-              <ActionForm action={saveNav} className="grid flex-1 items-end gap-2 md:grid-cols-[1fr_1fr_1.2fr_1.5fr_1fr_auto_auto]">
+              <ActionForm action={saveNav} className="grid flex-1 items-end gap-2 md:grid-cols-[1fr_1fr_1.2fr_1.3fr_1fr_auto_auto_auto]">
                 <input type="hidden" name="id" value={it.id} />
                 <input type="hidden" name="menuId" value={m.id} />
                 <FInput name="label" label={nested ? "↳ Label" : "Label"} defaultValue={it.label} />
@@ -29,6 +29,7 @@ export default async function Navigation() {
                 <FInput name="href" label="Link" defaultValue={it.href} />
                 <FInput name="description" label="Description" defaultValue={it.description ?? ""} />
                 <FSelect name="parentId" label="Position" defaultValue={it.parentId ?? ""} options={parentOptions.filter((o) => o.value !== it.id)} />
+                <FCheckbox name="openInNewTab" label="New tab" defaultChecked={it.openInNewTab} className="pb-2" />
                 <FCheckbox name="visible" label="Visible" defaultChecked={it.visible} className="pb-2" />
                 <Submit size="sm" variant="outline">
                   Save

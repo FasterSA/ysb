@@ -49,6 +49,10 @@ export const PERMISSIONS = {
   // Settings & audit
   "settings.website": ["settings", "Change website settings: branding, theme, header, footer, contact, social, SEO, language, maintenance"],
   "settings.manage": ["settings", "Change platform settings: registration, privacy, notifications, security (includes website settings)"],
+  "workflows.manage": ["settings", "Create, edit, publish and simulate automation workflows"],
+  "integrations.manage": ["settings", "Configure external integrations, webhooks and API keys"],
+  "security.manage": ["settings", "Manage active admin sessions, security incidents and IP allowlists"],
+  "backups.manage": ["settings", "Create, verify and restore platform backups"],
   "audit.view": ["settings", "View audit logs"],
 } as const satisfies Record<string, [string, string]>;
 

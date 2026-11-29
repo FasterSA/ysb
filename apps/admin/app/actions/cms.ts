@@ -1,6 +1,6 @@
 "use server";
 import { redirect } from "next/navigation";
-import { AppError, cms } from "@ysb/core";
+import { AppError, cms, content, themes } from "@ysb/core";
 import { act, formObj, run, type ActionState } from "@/lib/action";
 import { requireAdmin } from "@/lib/session";
 
@@ -112,7 +112,7 @@ export async function createBlock(_: ActionState, fd: FormData) {
   const a = await A();
   let id = "";
   const r = await run(fd, async (i) => {
-    id = (await cms.saveBlock(a, null, { name: String(i.name ?? ""), type: String(i.type ?? "") })).id;
+    id = (await cms.saveBlock(a, null, { name: String(i.name ?? ""), category: String(i.category ?? "General"), description: String(i.description ?? ""), type: String(i.type ?? "") })).id;
   });
   if (r?.ok) redirect(`/content/blocks?edit=${id}`);
   return r;
@@ -127,13 +127,147 @@ export async function saveBlock(_: ActionState, fd: FormData) {
     } catch {
       throw new AppError("Invalid block data");
     }
-    await cms.saveBlock(a, s(fd, "id"), { name: s(fd, "name"), data });
+    await cms.saveBlock(a, s(fd, "id"), { name: s(fd, "name"), category: s(fd, "category") || "General", description: s(fd, "description"), data });
   }, { success: "Block saved — every page using it now shows the change.", revalidate: ["/content/blocks"] });
+}
+
+export async function duplicateBlock(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => cms.duplicateBlock(a, s(fd, "id")), { success: "Block duplicated", revalidate: ["/content/blocks"] });
 }
 
 export async function deleteBlock(_: ActionState, fd: FormData) {
   const a = await A();
   return act(() => cms.deleteBlock(a, s(fd, "id")), { success: "Block deleted", revalidate: ["/content/blocks"] });
+}
+
+// ───────── Page templates ─────────
+
+export async function savePageAsTemplate(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(
+    () =>
+      cms.savePageAsTemplate(a, s(fd, "pageId"), {
+        name: s(fd, "name"),
+        category: s(fd, "category") || "General",
+        description: s(fd, "description"),
+        isDefault: fd.get("isDefault") === "on",
+      }),
+    { success: "Saved as reusable page template", revalidate: ["/content/templates", "/content"] },
+  );
+}
+
+export async function updateTemplate(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(
+    () =>
+      cms.updateTemplate(a, s(fd, "id"), {
+        name: s(fd, "name"),
+        category: s(fd, "category"),
+        description: s(fd, "description"),
+        isDefault: fd.get("isDefault") === "on",
+      }),
+    { success: "Template updated", revalidate: ["/content/templates", "/content"] },
+  );
+}
+
+export async function duplicateTemplate(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => cms.duplicateTemplate(a, s(fd, "id")), { success: "Template duplicated", revalidate: ["/content/templates"] });
+}
+
+export async function deleteTemplate(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => cms.deleteTemplate(a, s(fd, "id")), { success: "Template deleted", revalidate: ["/content/templates", "/content"] });
+}
+
+export async function importTemplate(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => cms.importTemplate(a, s(fd, "json")), { success: "Template imported", revalidate: ["/content/templates", "/content"] });
+}
+
+// ───────── Visual Page Builder helpers ─────────
+
+export async function reorderSections(pageId: string, orderedIds: string[]) {
+  const a = await A();
+  return act(() => content.reorderSections(a, pageId, orderedIds), { success: "Order saved", revalidate: [`/content/pages/${pageId}`] });
+}
+
+export async function duplicateSection(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => content.duplicateSection(a, s(fd, "id")), { success: "Section duplicated", revalidate: [`/content/pages/${s(fd, "pageId")}`] });
+}
+
+export async function saveSectionAsBlock(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => content.saveSectionAsBlock(a, s(fd, "id"), s(fd, "name") || "Saved block", s(fd, "category") || "General"), {
+    success: "Saved to Reusable blocks library",
+    revalidate: ["/content/blocks", `/content/pages/${s(fd, "pageId")}`],
+  });
+}
+
+// ───────── Design System & Theme Builder ─────────
+
+export async function saveTheme(_: ActionState, fd: FormData) {
+  const a = await A();
+  const id = s(fd, "id") || null;
+  const tokens: Record<string, unknown> = {
+    primaryColor: s(fd, "primaryColor") || undefined,
+    secondaryColor: s(fd, "secondaryColor") || undefined,
+    accentColor: s(fd, "accentColor") || undefined,
+    backgroundColor: s(fd, "backgroundColor") || undefined,
+    surfaceColor: s(fd, "surfaceColor") || undefined,
+    textColor: s(fd, "textColor") || undefined,
+    headingFont: s(fd, "headingFont") || undefined,
+    bodyFont: s(fd, "bodyFont") || undefined,
+    borderRadius: s(fd, "borderRadius") || undefined,
+    containerWidth: s(fd, "containerWidth") || undefined,
+    shadowStyle: s(fd, "shadowStyle") || undefined,
+    spacingScale: s(fd, "spacingScale") || undefined,
+  };
+  return act(
+    () =>
+      themes.saveTheme(a, id, {
+        name: s(fd, "name"),
+        description: s(fd, "description"),
+        scope: s(fd, "scope") || "public",
+        mode: s(fd, "mode") || "light",
+        preset: s(fd, "preset") || undefined,
+        tokens,
+        customCss: fd.has("customCss") ? s(fd, "customCss") : undefined,
+      }),
+    { success: id ? "Theme saved" : "Theme created", revalidate: ["/website/themes"] },
+  );
+}
+
+export async function activateTheme(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => themes.activateTheme(a, s(fd, "id")), { success: "Theme activated", revalidate: ["/website/themes"] });
+}
+
+export async function deactivateTheme(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => themes.deactivateTheme(a, s(fd, "id")), { success: "Theme deactivated (reverted to default)", revalidate: ["/website/themes"] });
+}
+
+export async function duplicateTheme(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => themes.duplicateTheme(a, s(fd, "id")), { success: "Theme duplicated", revalidate: ["/website/themes"] });
+}
+
+export async function scheduleTheme(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => themes.scheduleTheme(a, s(fd, "id"), dhaka(s(fd, "scheduledAt"))), { success: "Theme schedule updated", revalidate: ["/website/themes"] });
+}
+
+export async function rollbackTheme(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => themes.rollbackTheme(a, s(fd, "revisionId")), { success: "Theme rolled back", revalidate: ["/website/themes"] });
+}
+
+export async function deleteTheme(_: ActionState, fd: FormData) {
+  const a = await A();
+  return act(() => themes.deleteTheme(a, s(fd, "id")), { success: "Theme deleted", revalidate: ["/website/themes"] });
 }
 
 // ───────── FAQs, testimonials, partners ─────────

@@ -1,32 +1,122 @@
-import { prisma } from "@ysb/db";
-import { emailConfigured } from "@ysb/core";
-import { Alert, Card, CardHeader, PageTitle, Stat } from "@ysb/ui";
+import { automation, emailConfigured } from "@ysb/core";
+import { Alert, Badge, Card, CardHeader, PageTitle, Table, Td, fmtDateTime } from "@ysb/ui";
 import { ActionForm, FInput, FSelect, FTextarea, Submit } from "@/components/form";
-import { sendAnnouncement } from "@/app/actions/admin";
+import { saveNotificationTemplate, sendCampaign } from "@/app/actions/platform";
 import { requireAdmin } from "@/lib/session";
 
-export const metadata = { title: "Notifications" };
-export default async function Notifications() {
-  await requireAdmin("notifications.send");
-  const [total, emailed, unread] = await Promise.all([prisma.notification.count(), prisma.notification.count({ where: { emailedAt: { not: null } } }), prisma.notification.count({ where: { readAt: null } })]);
-  const ok = emailConfigured();
+export const metadata = { title: "Notifications & campaigns" };
+
+export default async function NotificationsPage() {
+  const actor = await requireAdmin("notifications.send");
+  const [templates, campaigns] = await Promise.all([
+    automation.listNotificationTemplates(actor),
+    automation.listNotificationCampaigns(actor),
+  ]);
+
   return (
     <>
-      <PageTitle title="Notifications" description="In-app notifications are created automatically for application decisions, mentorship, awards and event updates." />
-      <Alert tone={ok ? "success" : "warning"} title={ok ? "Email provider configured" : "Email provider not configured"} className="mb-6">
-        {ok ? "Members who opted in to email receive copies of their notifications." : "Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and EMAIL_FROM to enable email. Until then only in-app notifications are delivered, and the site says so honestly."}
-      </Alert>
-      <div className="mb-6 grid grid-cols-3 gap-3"><Stat label="Notifications sent" value={total} /><Stat label="Also emailed" value={emailed} /><Stat label="Unread" value={unread} /></div>
-      <Card>
-        <CardHeader title="Send an announcement" description="Delivered in-app (and by email to members who opted in)." />
-        <ActionForm action={sendAnnouncement} className="space-y-3 p-5" onSuccessReset>
-          <FSelect name="audience" label="Audience" options={[{ value: "all", label: "All active members" }, { value: "founder", label: "Founders" }, { value: "student", label: "Students" }, { value: "mentor", label: "Mentors" }, { value: "investor", label: "Investors" }, { value: "club_executive", label: "Club executives" }, { value: "faculty_advisor", label: "Faculty advisors" }, { value: "district_coordinator", label: "District coordinators" }, { value: "jury_member", label: "Jury members" }]} />
-          <FInput name="title" label="Title" required />
-          <FTextarea name="body" label="Message" required rows={4} />
-          <FInput name="href" label="Link (optional)" placeholder="/events/..." />
-          <Submit>Send</Submit>
-        </ActionForm>
-      </Card>
+      <PageTitle
+        title="Notification automation & campaigns"
+        description="Manage reusable notification templates across channels and send targeted announcements with delivery tracking."
+      />
+      {!emailConfigured() && (
+        <Alert tone="info" className="mb-6">
+          Email (SMTP) is not configured yet — campaigns are delivered as in-app notifications. Configure SMTP/Resend/SendGrid in Integration Hub to enable email delivery.
+        </Alert>
+      )}
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        <Card>
+          <CardHeader title="Send targeted campaign" description="Respects member notification preferences and records delivery counts." />
+          <ActionForm action={sendCampaign} className="space-y-3 p-5" onSuccessReset>
+            <FInput name="title" label="Title / subject" required placeholder="e.g. National Startup Awards 2027 nominations are open" />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FSelect
+                name="audience"
+                label="Audience segment"
+                defaultValue="all"
+                options={[
+                  { value: "all", label: "All active members" },
+                  { value: "founder", label: "Founders" },
+                  { value: "student", label: "Students" },
+                  { value: "mentor", label: "Mentors" },
+                  { value: "investor", label: "Investors" },
+                  { value: "campus_ambassador", label: "Campus ambassadors" },
+                ]}
+              />
+              <FSelect
+                name="channel"
+                label="Channel"
+                defaultValue="IN_APP"
+                options={[
+                  { value: "IN_APP", label: "In-app notification" },
+                  { value: "EMAIL", label: "Email + In-app" },
+                ]}
+              />
+            </div>
+            <FTextarea name="body" label="Message" rows={4} required />
+            <FInput name="href" label="Optional link (/path)" placeholder="/awards" />
+            <Submit size="sm">Send campaign</Submit>
+          </ActionForm>
+        </Card>
+
+        <Card>
+          <CardHeader title="Create / edit notification template" description="Supports dynamic variables such as {{name}}, {{event}}, {{date}}." />
+          <ActionForm action={saveNotificationTemplate} className="space-y-3 p-5" onSuccessReset>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FInput name="key" label="Template key" required placeholder="e.g. event_reminder" />
+              <FInput name="name" label="Display name" required placeholder="Event reminder" />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FSelect name="channel" label="Channel" defaultValue="IN_APP" options={[{ value: "IN_APP", label: "In-app" }, { value: "EMAIL", label: "Email" }, { value: "SMS", label: "SMS" }, { value: "PUSH", label: "Web Push" }]} />
+              <FInput name="variables" label="Variables (comma-separated)" placeholder="name, event, date" />
+            </div>
+            <FInput name="subject" label="Subject / title" required />
+            <FTextarea name="body" label="Template body" rows={3} required />
+            <Submit size="sm">Save template</Submit>
+          </ActionForm>
+        </Card>
+      </div>
+
+      <div className="mt-6 grid gap-6 xl:grid-cols-2">
+        <Card>
+          <CardHeader title="Campaign delivery log" />
+          <Table head={["Campaign", "Audience", "Delivered", "Sent"]}>
+            {campaigns.map((c) => (
+              <tr key={c.id}>
+                <Td className="font-medium">{c.title}</Td>
+                <Td><Badge tone="outline">{c.audience}</Badge></Td>
+                <Td className="tabular-nums text-xs">{c.sentCount} sent {c.failedCount ? `(${c.failedCount} failed)` : ""}</Td>
+                <Td className="text-xs text-ink-500">{c.sentAt ? fmtDateTime(c.sentAt) : c.status}</Td>
+              </tr>
+            ))}
+            {!campaigns.length && (
+              <tr>
+                <Td colSpan={4} className="py-6 text-center text-ink-500">No campaigns sent yet.</Td>
+              </tr>
+            )}
+          </Table>
+        </Card>
+
+        <Card>
+          <CardHeader title="Saved templates" />
+          <Table head={["Key", "Name", "Channel", "Status"]}>
+            {templates.map((t) => (
+              <tr key={t.id}>
+                <Td className="font-mono text-xs">{t.key}</Td>
+                <Td className="font-medium">{t.name}</Td>
+                <Td><Badge tone="outline">{t.channel}</Badge></Td>
+                <Td><Badge tone={t.active ? "green" : "neutral"}>{t.active ? "Active" : "Paused"}</Badge></Td>
+              </tr>
+            ))}
+            {!templates.length && (
+              <tr>
+                <Td colSpan={4} className="py-6 text-center text-ink-500">No notification templates yet.</Td>
+              </tr>
+            )}
+          </Table>
+        </Card>
+      </div>
     </>
   );
 }

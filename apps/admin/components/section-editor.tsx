@@ -85,23 +85,142 @@ function FieldEditor({ f, value, onChange, media, blocks = [] }: { f: FieldSpec;
   return <Field label={f.label} name={id} hint={f.help} required={"required" in f && f.required}><Input id={id} value={String(v)} onChange={(e) => onChange(e.target.value)} /></Field>;
 }
 
-export function SectionEditor({ action, sectionId, pageId, fields, initial, media, blocks = [], canPublish = true, extra, publishLabel = "Save & publish", hideDraft }: { action: (s: ActionState, fd: FormData) => Promise<ActionState>; sectionId: string; pageId?: string; fields: FieldSpec[]; initial: Data; media: Media[]; blocks?: BlockOption[]; canPublish?: boolean; extra?: React.ReactNode; publishLabel?: string; hideDraft?: boolean }) {
+export function SectionEditor({
+  action,
+  sectionId,
+  pageId,
+  fields,
+  initial,
+  initialStyles,
+  enableStyles = false,
+  media,
+  blocks = [],
+  canPublish = true,
+  extra,
+  publishLabel = "Save & publish",
+  hideDraft,
+}: {
+  action: (s: ActionState, fd: FormData) => Promise<ActionState>;
+  sectionId: string;
+  pageId?: string;
+  fields: FieldSpec[];
+  initial: Data;
+  initialStyles?: Record<string, unknown>;
+  enableStyles?: boolean;
+  media: Media[];
+  blocks?: BlockOption[];
+  canPublish?: boolean;
+  extra?: React.ReactNode;
+  publishLabel?: string;
+  hideDraft?: boolean;
+}) {
   const [data, setData] = useState<Data>(initial);
+  const [styles, setStyles] = useState<Record<string, unknown>>(initialStyles ?? {});
+  const [tab, setTab] = useState<"content" | "style">("content");
+  const [history, setHistory] = useState<{ data: Data; styles: Record<string, unknown> }[]>([{ data: initial, styles: initialStyles ?? {} }]);
+  const [histIdx, setHistIdx] = useState(0);
   const [state, formAction, pending] = useActionState(action, null);
+
+  const pushState = (nextData: Data, nextStyles: Record<string, unknown>) => {
+    setData(nextData);
+    setStyles(nextStyles);
+    setHistory((h) => [...h.slice(0, histIdx + 1), { data: nextData, styles: nextStyles }].slice(-25));
+    setHistIdx((i) => Math.min(i + 1, 24));
+  };
+  const undo = () => {
+    if (histIdx <= 0) return;
+    const prev = history[histIdx - 1];
+    setHistIdx(histIdx - 1);
+    setData(prev.data);
+    setStyles(prev.styles);
+  };
+  const redo = () => {
+    if (histIdx >= history.length - 1) return;
+    const next = history[histIdx + 1];
+    setHistIdx(histIdx + 1);
+    setData(next.data);
+    setStyles(next.styles);
+  };
+
   return (
     <form action={formAction} className="space-y-3">
       <input type="hidden" name="id" value={sectionId} />
       {pageId && <input type="hidden" name="pageId" value={pageId} />}
       {extra}
       <input type="hidden" name="data" value={JSON.stringify(data)} />
+      {enableStyles && <input type="hidden" name="styles" value={JSON.stringify(styles)} />}
       {state?.message && <Alert tone={state.ok ? "success" : "error"}>{state.message}</Alert>}
-      <div className="grid gap-3 md:grid-cols-2">
-        {fields.map((f) => (
-          <div key={f.name} className={f.type === "list" || f.type === "textarea" || f.type === "markdown" ? "md:col-span-2" : ""}>
-            <FieldEditor f={f} value={data[f.name]} onChange={(v) => setData((d) => ({ ...d, [f.name]: v }))} media={media} blocks={blocks} />
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 pb-2">
+        {enableStyles ? (
+          <div className="flex gap-1">
+            <button type="button" onClick={() => setTab("content")} className={`rounded-md px-2.5 py-1 text-xs font-medium ${tab === "content" ? "bg-brand-50 text-brand-800" : "text-ink-600 hover:bg-ink-100"}`}>
+              Content
+            </button>
+            <button type="button" onClick={() => setTab("style")} className={`rounded-md px-2.5 py-1 text-xs font-medium ${tab === "style" ? "bg-brand-50 text-brand-800" : "text-ink-600 hover:bg-ink-100"}`}>
+              Style & layout
+            </button>
           </div>
-        ))}
+        ) : (
+          <span />
+        )}
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={undo} disabled={histIdx <= 0} className="rounded px-2 py-1 text-xs text-ink-600 hover:bg-ink-100 disabled:opacity-40">
+            ↶ Undo
+          </button>
+          <button type="button" onClick={redo} disabled={histIdx >= history.length - 1} className="rounded px-2 py-1 text-xs text-ink-600 hover:bg-ink-100 disabled:opacity-40">
+            ↷ Redo
+          </button>
+        </div>
       </div>
+
+      {tab === "content" ? (
+        <div className="grid gap-3 md:grid-cols-2">
+          {fields.map((f) => (
+            <div key={f.name} className={f.type === "list" || f.type === "textarea" || f.type === "markdown" ? "md:col-span-2" : ""}>
+              <FieldEditor f={f} value={data[f.name]} onChange={(v) => pushState({ ...data, [f.name]: v }, styles)} media={media} blocks={blocks} />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="grid gap-3 rounded-lg bg-ink-50/70 p-4 md:grid-cols-2">
+          <Field label="Surface background" name={`st-surface-${sectionId}`}>
+            <Select value={String(styles.surface ?? "auto")} onChange={(e) => pushState(data, { ...styles, surface: e.target.value })}>
+              <option value="auto">Automatic (alternating)</option>
+              <option value="paper">Paper (white)</option>
+              <option value="mist">Mist (soft tint)</option>
+              <option value="forest">Forest (dark)</option>
+              <option value="brand">Brand green</option>
+            </Select>
+          </Field>
+          <Field label="Vertical spacing" name={`st-pad-${sectionId}`}>
+            <Select value={String(styles.paddingY ?? "default")} onChange={(e) => pushState(data, { ...styles, paddingY: e.target.value })}>
+              <option value="default">Default</option>
+              <option value="none">None (0px)</option>
+              <option value="sm">Compact</option>
+              <option value="lg">Spacious</option>
+            </Select>
+          </Field>
+          <Field label="Text alignment" name={`st-align-${sectionId}`}>
+            <Select value={String(styles.textAlign ?? "left")} onChange={(e) => pushState(data, { ...styles, textAlign: e.target.value })}>
+              <option value="left">Left (default)</option>
+              <option value="center">Center</option>
+              <option value="right">Right</option>
+            </Select>
+          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Custom BG (#hex)" name={`st-bg-${sectionId}`}>
+              <Input value={String(styles.bgColor ?? "")} placeholder="#ffffff" onChange={(e) => pushState(data, { ...styles, bgColor: e.target.value })} />
+            </Field>
+            <Field label="Custom text (#hex)" name={`st-tx-${sectionId}`}>
+              <Input value={String(styles.textColor ?? "")} placeholder="#101828" onChange={(e) => pushState(data, { ...styles, textColor: e.target.value })} />
+            </Field>
+          </div>
+          <Checkbox label="Hide on mobile screens" checked={!!styles.hideMobile} onChange={(e) => pushState(data, { ...styles, hideMobile: e.target.checked })} />
+          <Checkbox label="Hide on desktop screens" checked={!!styles.hideDesktop} onChange={(e) => pushState(data, { ...styles, hideDesktop: e.target.checked })} />
+        </div>
+      )}
+
       <div className="flex gap-2">
         {!hideDraft && <Button type="submit" name="publish" value="0" variant="outline" size="sm" disabled={pending}>Save draft</Button>}
         {canPublish && <Button type="submit" name="publish" value="1" size="sm" disabled={pending}>{publishLabel}</Button>}

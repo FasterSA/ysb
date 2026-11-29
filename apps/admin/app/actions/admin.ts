@@ -247,12 +247,14 @@ export async function saveSection(_: ActionState, fd: FormData) {
   const publish = fd.get("publish") === "1";
   return act(async () => {
     let data: Record<string, unknown>;
+    let styles: Record<string, unknown> | undefined;
     try {
       data = JSON.parse(s(fd, "data"));
+      if (fd.has("styles") && s(fd, "styles")) styles = JSON.parse(s(fd, "styles"));
     } catch {
       throw new AppError("Invalid section data");
     }
-    await content.saveSectionDraft(a, s(fd, "id"), data);
+    await content.saveSectionDraft(a, s(fd, "id"), data, styles);
     if (publish) await content.publishSection(a, s(fd, "id"));
   }, { success: publish ? "Published — the website now shows this content." : "Draft saved. Use Preview to check it, then Publish.", revalidate: [`/content/pages/${s(fd, "pageId")}`] });
 }
