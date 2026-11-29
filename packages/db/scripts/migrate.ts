@@ -15,6 +15,7 @@ const dir = path.resolve(__dirname, "../prisma/migrations");
 async function main() {
   const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await client.connect();
+  await client.query(`CREATE EXTENSION IF NOT EXISTS pg_trgm`).catch(() => undefined);
   await client.query(`CREATE TABLE IF NOT EXISTS "_prisma_migrations" (
     id VARCHAR(36) PRIMARY KEY, checksum VARCHAR(64) NOT NULL, finished_at TIMESTAMPTZ,
     migration_name VARCHAR(255) NOT NULL, logs TEXT, rolled_back_at TIMESTAMPTZ,
