@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { analytics, members, settings, AppError, audit, type ReportType } from "@ysb/core";
 import { getAdminSession } from "@/lib/session";
 
+export const dynamic = "force-dynamic";
+
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** CSV exports and printable (PDF) reports. All exports are permission-checked and audit-logged. */

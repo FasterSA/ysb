@@ -9,6 +9,7 @@
     "packages/*"
   ],
   "scripts": {
+    "postinstall": "prisma generate --schema packages/db/prisma/schema.prisma",
     "dev:web": "npm run dev -w @ysb/web",
     "dev:admin": "npm run dev -w @ysb/admin",
     "build": "npm run db:generate && npm run build -w @ysb/web && npm run build -w @ysb/admin",
